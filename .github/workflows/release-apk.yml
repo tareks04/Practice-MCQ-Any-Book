@@ -35,6 +35,8 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
 
       - name: Install web dependencies
         run: npm install
@@ -43,7 +45,9 @@ jobs:
         run: npm run build
 
       - name: Install Capacitor Android tooling
-        run: npm install --no-save @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
+        run: |
+          npm install @capacitor/core@^7.0.0 @capacitor/android@^7.0.0
+          npm install -D @capacitor/cli@^7.0.0
 
       - name: Generate and sync Android project
         run: |
@@ -56,7 +60,7 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
 
       - name: Prepare APK artifact
         run: cp android/app/build/outputs/apk/debug/app-debug.apk Qurio-MCQ.apk
