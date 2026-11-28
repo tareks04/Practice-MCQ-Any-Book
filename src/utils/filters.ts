@@ -3,7 +3,7 @@ import { toAsciiDigits } from './parser';
 
 export const DEFAULT_SETTINGS: WorkspaceSettings = {
   workspaceName: 'My workspace',
-  theme: 'light',
+  theme: 'dark',
   skipDuplicates: true,
   showAnswersByDefault: false, // By default, all answers are hidden until clicked
 };

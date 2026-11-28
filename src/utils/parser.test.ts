@@ -146,7 +146,8 @@ test('filters quiz questions by specific chapter and source (MAT&DAT / অনু
   assert.ok(extraQuiz.every((q) => q.source === 'EXTRA'));
 });
 
-test('default workspace settings hide answers by default', () => {
+test('default workspace settings use dark mode and hide answers by default', () => {
+  assert.equal(DEFAULT_SETTINGS.theme, 'dark');
   assert.equal(DEFAULT_SETTINGS.showAnswersByDefault, false);
 });
 

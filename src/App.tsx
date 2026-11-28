@@ -7,7 +7,7 @@ import type {
   WorkspaceSettings,
 } from './types';
 import { DEFAULT_SETTINGS, compareQuestionsOrder } from './utils/filters';
-import { SAMPLE_PHYSICS_TEXT, parseQuestionsText } from './utils/parser';
+import { parseQuestionsText } from './utils/parser';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { ImportView } from './components/ImportView';
@@ -44,9 +44,9 @@ export default function App() {
   const [rawText, setRawText] = useState<string>(() => {
     try {
       const saved = window.localStorage.getItem(STORAGE_KEYS.draft);
-      return saved !== null ? saved : SAMPLE_PHYSICS_TEXT;
+      return saved !== null ? saved : '';
     } catch {
-      return SAMPLE_PHYSICS_TEXT;
+      return '';
     }
   });
 
@@ -232,6 +232,13 @@ export default function App() {
       ]);
     }
 
+    setRawText('');
+    setOverrides({
+      subject: '',
+      paper: '',
+      chapterNumber: '',
+      chapterTitle: '',
+    });
     setShowOrganizeModal(false);
     setActiveView('library');
   };
