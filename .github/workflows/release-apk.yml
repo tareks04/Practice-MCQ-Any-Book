@@ -47,13 +47,14 @@ jobs:
       - name: Install Capacitor Android tooling
         run: |
           npm install @capacitor/core@^7.0.0 @capacitor/android@^7.0.0
-          npm install -D @capacitor/cli@^7.0.0
+          npm install -D @capacitor/cli@^7.0.0 @capacitor/assets@^3.0.5
 
       - name: Generate and sync Android project
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
           fi
+          npx capacitor-assets generate --android
           npx cap sync android
 
       - name: Build Android APK
