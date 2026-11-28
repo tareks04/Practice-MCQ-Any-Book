@@ -26,6 +26,7 @@ interface QuizViewProps {
   preset: QuizPreset | null;
   onClearPreset: () => void;
   onGoToImport: () => void;
+  onRecordMistake?: (question: Question, pickedKey: string) => void;
 }
 
 type QuizStage = 'setup' | 'running' | 'results';
@@ -35,6 +36,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
   preset,
   onClearPreset,
   onGoToImport,
+  onRecordMistake,
 }) => {
   const subjects = useMemo(() => getAvailableSubjects(questions), [questions]);
 
@@ -66,14 +68,35 @@ export const QuizView: React.FC<QuizViewProps> = ({
     'all'
   );
 
-  // Apply external preset when user clicks Quiz on a chapter/topic/library
+  const [customTitle, setCustomTitle] = useState<string | null>(null);
+
+  // Apply external preset when user clicks Quiz on a chapter/topic/library/mistakes
   useEffect(() => {
     if (preset) {
+      if (preset.customQuestions && preset.customQuestions.length > 0) {
+        setMode(preset.mode || 'exam');
+        setCustomTitle(preset.customTitle || 'Mistakes Exam');
+        if (preset.autoStart) {
+          setQuizQuestions(preset.customQuestions);
+          setCurrentIndex(0);
+          setAnswers({});
+          setElapsedSeconds(0);
+          setReviewFilter('all');
+          setStage('running');
+        } else {
+          setStage('setup');
+        }
+        onClearPreset();
+        return;
+      }
+
+      setCustomTitle(null);
       setSelectedSubject(preset.subject || 'all');
       setSelectedPaper(preset.paper || 'all');
       setSelectedChapterKey(preset.chapterKey || 'all');
       setSelectedSource(preset.source || 'all');
       setSelectedTopic(preset.topicTitle || 'all');
+      if (preset.mode) setMode(preset.mode);
       setStage('setup');
       onClearPreset();
     }
@@ -157,6 +180,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
         shuffle,
       });
     if (built.length === 0) return;
+    if (!customList) setCustomTitle(null);
     setQuizQuestions(built);
     setCurrentIndex(0);
     setAnswers({});
@@ -183,6 +207,13 @@ export const QuizView: React.FC<QuizViewProps> = ({
 
   const handleSelectOption = (questionId: string, optionKey: string) => {
     if (answers[questionId]) return;
+    if (
+      activeQuestion &&
+      activeQuestion.id === questionId &&
+      optionKey.toLowerCase() !== activeQuestion.correctKey.toLowerCase()
+    ) {
+      onRecordMistake?.(activeQuestion, optionKey);
+    }
     setAnswers((prev) => {
       if (prev[questionId]) return prev;
       return {
@@ -200,7 +231,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
   );
 
   // Empty library state
-  if (questions.length === 0) {
+  if (questions.length === 0 && stage === 'setup') {
     return (
       <div className="max-w-[960px] mx-auto px-4 sm:px-8 py-9">
         <div className="rounded-2xl bg-white dark:bg-[#17151E] border border-[#EAE6E1] dark:border-[#282433] p-12 text-center space-y-3">
@@ -512,13 +543,21 @@ export const QuizView: React.FC<QuizViewProps> = ({
               <span>Exit quiz</span>
             </button>
             <div className="text-[12.5px] text-[#6E6A78] dark:text-[#9892A8]">
-              {selectedChapterMeta
-                ? `Ch ${selectedChapterMeta.chapterNumber}: ${selectedChapterMeta.chapterTitle}`
-                : 'All chapters'}{' '}
-              <span aria-hidden="true">·</span>{' '}
-              <span className="font-medium text-[#6D28D9] dark:text-violet-300">
-                {selectedSource === 'all' ? 'All sources' : selectedSource}
-              </span>
+              {customTitle ? (
+                <span className="font-medium text-[#6D28D9] dark:text-violet-300">
+                  {customTitle}
+                </span>
+              ) : (
+                <>
+                  {selectedChapterMeta
+                    ? `Ch ${selectedChapterMeta.chapterNumber}: ${selectedChapterMeta.chapterTitle}`
+                    : 'All chapters'}{' '}
+                  <span aria-hidden="true">·</span>{' '}
+                  <span className="font-medium text-[#6D28D9] dark:text-violet-300">
+                    {selectedSource === 'all' ? 'All sources' : selectedSource}
+                  </span>
+                </>
+              )}
             </div>
           </div>
 

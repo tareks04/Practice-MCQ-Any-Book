@@ -17,7 +17,13 @@ import {
   getAvailableSources,
   getAvailableTopicsForFilter,
 } from './filters';
-import type { Question } from '../types';
+import {
+  buildMistakeDownloadStem,
+  buildMistakeFileName,
+  groupMistakeFiles,
+  upsertMistake,
+} from './mistakes';
+import type { MistakeEntry, Question } from '../types';
 
 test('parses sample bilingual Physics text with 18 questions, 2 topics, and 3 sources', () => {
   const parsed = parseQuestionsText(SAMPLE_PHYSICS_TEXT);
@@ -311,4 +317,63 @@ test('parses exported JSON arrays, backup objects, and generic MCQ JSON files', 
   const invalidRes = parseQuestionsJson('{bad json');
   assert.equal(invalidRes.ok, false);
   assert.ok(invalidRes.error);
+});
+
+test('saves wrong answers into mistakes files named by subject-paper-chapter-topic and deduplicates repeats', () => {
+  const makeQ = (
+    id: string,
+    chNum: string,
+    chTitle: string,
+    topNum: string,
+    topTitle: string
+  ): Question => ({
+    id,
+    numberLabel: '01',
+    text: `Question ${id}`,
+    options: [
+      { key: 'a', text: 'A' },
+      { key: 'b', text: 'B' },
+    ],
+    correctKey: 'b',
+    source: 'MAT&DAT',
+    subject: 'Physics',
+    paper: '1st Paper',
+    chapterNumber: chNum,
+    chapterTitle: chTitle,
+    chapterKey: buildChapterKey('Physics', '1st Paper', chNum, chTitle),
+    topicNumber: topNum,
+    topicTitle: topTitle,
+    createdAt: 1,
+  });
+
+  const qCh10 = makeQ('q10', '10', 'আদর্শ গ্যাস', '01', 'গ্যাস সূত্র');
+  const qCh02 = makeQ('q02', '02', 'ভেক্টর', '02', 'ডট গুণন');
+
+  assert.equal(
+    buildMistakeFileName(qCh02),
+    'mistakes - Physics - 1st Paper - Ch 02 (ভেক্টর) - Topic 02 (ডট গুণন)'
+  );
+  assert.equal(
+    buildMistakeDownloadStem(qCh02),
+    'mistakes-Physics-1st-Paper-Ch02-ভেক্টর-Topic02-ডট-গুণন'
+  );
+
+  let list: MistakeEntry[] = [];
+  list = upsertMistake(list, qCh10, 'a', 100);
+  list = upsertMistake(list, qCh02, 'a', 200);
+  // Missing qCh02 a second time increments wrongCount instead of duplicating
+  list = upsertMistake(list, qCh02, 'a', 300);
+
+  assert.equal(list.length, 2);
+  const ch02Entry = list.find((m) => m.question.id === 'q02');
+  assert.equal(ch02Entry?.wrongCount, 2);
+  assert.equal(ch02Entry?.lastWrongAt, 300);
+
+  const grouped = groupMistakeFiles(list);
+  assert.equal(grouped.length, 2);
+  // Naturally ordered: Chapter 02 before Chapter 10
+  assert.deepEqual(
+    grouped.map((g) => g.chapterNumber),
+    ['02', '10']
+  );
 });

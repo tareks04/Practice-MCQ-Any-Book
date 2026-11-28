@@ -16,6 +16,7 @@ const VIEW_LABELS: Record<ActiveView, string> = {
   import: 'Import questions',
   library: 'Question library',
   quiz: 'MCQ Quiz',
+  mistakes: 'Mistakes',
   subjects: 'Subjects',
   topics: 'Topics',
   settings: 'Settings',

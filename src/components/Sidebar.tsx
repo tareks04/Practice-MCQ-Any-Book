@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  AlertCircle,
   BookOpen,
   CheckSquare,
   ChevronDown,
@@ -19,6 +20,7 @@ interface SidebarProps {
   onNavigate: (view: ActiveView) => void;
   workspaceName: string;
   libraryCount: number;
+  mistakesCount: number;
   subjects: Array<{ name: string; count: number }>;
   recentImports: RecentImportEntry[];
   storageBytes: number;
@@ -40,6 +42,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onNavigate,
   workspaceName,
   libraryCount,
+  mistakesCount,
   subjects,
   recentImports,
   storageBytes,
@@ -70,6 +73,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'quiz',
       label: 'MCQ Quiz',
       icon: <CheckSquare className="w-4 h-4 shrink-0" />,
+    },
+    {
+      id: 'mistakes',
+      label: 'Mistakes',
+      icon: <AlertCircle className="w-4 h-4 shrink-0" />,
+      badge: mistakesCount,
     },
     {
       id: 'subjects',

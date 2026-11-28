@@ -3,9 +3,10 @@ export type ThemeMode = 'light' | 'dark';
 export type ActiveView =
   | 'import'
   | 'library'
+  | 'quiz'
+  | 'mistakes'
   | 'subjects'
   | 'topics'
-  | 'quiz'
   | 'settings';
 
 export interface OptionItem {
@@ -77,6 +78,16 @@ export interface RecentImportEntry {
   importedAt: number;
 }
 
+export interface MistakeEntry {
+  id: string;
+  question: Question;
+  lastPickedKey: string;
+  wrongCount: number;
+  lastWrongAt: number;
+  mistakeFileKey: string;
+  mistakeFileName: string;
+}
+
 export interface WorkspaceSettings {
   workspaceName: string;
   theme: ThemeMode;
@@ -92,4 +103,8 @@ export interface QuizPreset {
   chapterKey?: string;
   source?: string;
   topicTitle?: string;
+  customQuestions?: Question[];
+  customTitle?: string;
+  mode?: QuizMode;
+  autoStart?: boolean;
 }

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   ActiveView,
+  MistakeEntry,
   Question,
   QuizPreset,
   RecentImportEntry,
@@ -8,12 +9,14 @@ import type {
 } from './types';
 import { DEFAULT_SETTINGS, compareQuestionsOrder } from './utils/filters';
 import { parseQuestionsText } from './utils/parser';
+import { upsertMistake } from './utils/mistakes';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { ImportView } from './components/ImportView';
 import { OrganizeModal } from './components/OrganizeModal';
 import { LibraryView } from './components/LibraryView';
 import { QuizView } from './components/QuizView';
+import { MistakesView } from './components/MistakesView';
 import { SubjectsView } from './components/SubjectsView';
 import { TopicsView } from './components/TopicsView';
 import { SettingsView } from './components/SettingsView';
@@ -25,6 +28,7 @@ const STORAGE_KEYS = {
   settings: 'qurio.settings.v1',
   subjects: 'qurio.subjects.v1',
   recents: 'qurio.recents.v1',
+  mistakes: 'qurio.mistakes.v1',
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -67,6 +71,10 @@ export default function App() {
 
   const [recentImports, setRecentImports] = useState<RecentImportEntry[]>(() =>
     readStorage<RecentImportEntry[]>(STORAGE_KEYS.recents, [])
+  );
+
+  const [mistakes, setMistakes] = useState<MistakeEntry[]>(() =>
+    readStorage<MistakeEntry[]>(STORAGE_KEYS.mistakes, [])
   );
 
   const [settings, setSettings] = useState<WorkspaceSettings>(() => ({
@@ -145,6 +153,17 @@ export default function App() {
     }
   }, [recentImports]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.mistakes,
+        JSON.stringify(mistakes)
+      );
+    } catch {
+      // ignore
+    }
+  }, [mistakes]);
+
   // Global Ctrl+K / Cmd+K search shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -166,9 +185,10 @@ export default function App() {
     const combined =
       rawText.length +
       JSON.stringify(library).length +
+      JSON.stringify(mistakes).length +
       JSON.stringify(settings).length;
     return combined;
-  }, [rawText, library, settings]);
+  }, [rawText, library, mistakes, settings]);
 
   const subjectBadges = useMemo(() => {
     const counts = new Map<string, number>();
@@ -276,6 +296,21 @@ export default function App() {
     }));
   };
 
+  const handleRecordMistake = useCallback(
+    (question: Question, pickedKey: string) => {
+      setMistakes((prev) => upsertMistake(prev, question, pickedKey));
+    },
+    []
+  );
+
+  const handleRemoveMistake = useCallback((mistakeId: string) => {
+    setMistakes((prev) => prev.filter((m) => m.id !== mistakeId));
+  }, []);
+
+  const handleClearMistakeFile = useCallback((fileKey: string) => {
+    setMistakes((prev) => prev.filter((m) => m.mistakeFileKey !== fileKey));
+  }, []);
+
   const handleExportBackup = () => {
     const payload = {
       version: 1,
@@ -284,6 +319,7 @@ export default function App() {
       library,
       customSubjects,
       recentImports,
+      mistakes,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json',
@@ -312,6 +348,9 @@ export default function App() {
         if (Array.isArray(data.recentImports)) {
           setRecentImports(data.recentImports);
         }
+        if (Array.isArray(data.mistakes)) {
+          setMistakes(data.mistakes);
+        }
         if (data.settings && typeof data.settings === 'object') {
           setSettings((prev) => ({ ...prev, ...data.settings }));
         }
@@ -326,6 +365,7 @@ export default function App() {
     setLibrary([]);
     setCustomSubjects([]);
     setRecentImports([]);
+    setMistakes([]);
   };
 
   const resetLibraryPreset = useCallback(() => {
@@ -343,6 +383,7 @@ export default function App() {
         onNavigate={setActiveView}
         workspaceName={settings.workspaceName}
         libraryCount={library.length}
+        mistakesCount={mistakes.length}
         subjects={subjectBadges}
         recentImports={recentImports}
         storageBytes={storageBytes}
@@ -406,6 +447,21 @@ export default function App() {
               preset={quizPreset}
               onClearPreset={clearQuizPreset}
               onGoToImport={() => setActiveView('import')}
+              onRecordMistake={handleRecordMistake}
+            />
+          )}
+
+          {activeView === 'mistakes' && (
+            <MistakesView
+              mistakes={mistakes}
+              showAnswersByDefault={settings.showAnswersByDefault}
+              onStartMistakesExam={(preset) => {
+                setQuizPreset(preset);
+                setActiveView('quiz');
+              }}
+              onRemoveMistake={handleRemoveMistake}
+              onClearMistakeFile={handleClearMistakeFile}
+              onGoToQuiz={() => setActiveView('quiz')}
             />
           )}
 
