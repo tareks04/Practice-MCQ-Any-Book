@@ -1,0 +1,199 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  SAMPLE_PHYSICS_TEXT,
+  buildChapterKey,
+  parseQuestionsText,
+  validateQuestion,
+} from './parser';
+import {
+  DEFAULT_SETTINGS,
+  buildQuizQuestions,
+  filterLibraryQuestions,
+  getAvailableChapters,
+  getAvailableSources,
+  getAvailableTopicsForFilter,
+} from './filters';
+import type { Question } from '../types';
+
+test('parses sample bilingual Physics text with 18 questions, 2 topics, and 3 sources', () => {
+  const parsed = parseQuestionsText(SAMPLE_PHYSICS_TEXT);
+  assert.equal(parsed.subject, 'Physics');
+  assert.equal(parsed.paper, '1st Paper');
+  assert.equal(parsed.chapterNumber, '01');
+  assert.equal(parsed.chapterTitle, 'ভৌত জগৎ ও পরিমাপ');
+  assert.equal(parsed.declaredTotal, 162);
+  assert.equal(parsed.topics.length, 2);
+  assert.equal(parsed.questions.length, 18);
+  assert.equal(
+    parsed.questions.filter((q) => q.needsAttention).length,
+    0
+  );
+
+  const sourceMap = new Map(parsed.sources.map((s) => [s.name, s.count]));
+  assert.equal(sourceMap.get('MAT&DAT'), 6);
+  assert.equal(sourceMap.get('অনুশীলনী'), 6);
+  assert.equal(sourceMap.get('EXTRA'), 6);
+});
+
+test('flags malformed questions with missing options or correct answer', () => {
+  const brokenText = `Physics 1st Paper - Chapter 01: ভৌত জগৎ ও পরিমাপ
+TOPIC 1: Intro
+
+01. Valid question? [Source: MAT&DAT]
+(a) One (b) Two (c) Three (d) Four
+উত্তর: (a) One
+
+02. Missing answer question? [Source: অনুশীলনী]
+(a) Alpha (b) Beta (c) Gamma (d) Delta
+
+03. Missing options question? [Source: EXTRA]
+উত্তর: (b)`;
+
+  const parsed = parseQuestionsText(brokenText);
+  assert.equal(parsed.questions.length, 3);
+  const flagged = parsed.questions.filter((q) => q.needsAttention);
+  assert.equal(flagged.length, 2);
+  assert.equal(flagged[0].numberLabel, '02');
+  assert.ok(flagged[0].issues.some((i) => i.toLowerCase().includes('answer')));
+  assert.equal(flagged[1].numberLabel, '03');
+  assert.ok(flagged[1].issues.some((i) => i.toLowerCase().includes('options')));
+
+  const validCheck = validateQuestion(parsed.questions[0]);
+  assert.equal(validCheck.needsAttention, false);
+});
+
+test('scopes topic dropdown strictly to the selected book chapter', () => {
+  const ch1Key = buildChapterKey('Physics', '1st Paper', '01', 'ভৌত জগৎ ও পরিমাপ');
+  const ch2Key = buildChapterKey('Physics', '1st Paper', '02', 'ভেক্টর');
+
+  const library: Question[] = [
+    {
+      id: 'q1',
+      numberLabel: '01',
+      text: 'Ch1 Q1',
+      options: [
+        { key: 'a', text: 'A' },
+        { key: 'b', text: 'B' },
+      ],
+      correctKey: 'a',
+      source: 'MAT&DAT',
+      subject: 'Physics',
+      paper: '1st Paper',
+      chapterNumber: '01',
+      chapterTitle: 'ভৌত জগৎ ও পরিমাপ',
+      chapterKey: ch1Key,
+      topicNumber: '01',
+      topicTitle: 'Chapter 1 Topic A',
+      createdAt: 1,
+    },
+    {
+      id: 'q2',
+      numberLabel: '02',
+      text: 'Ch2 Q1',
+      options: [
+        { key: 'a', text: 'A' },
+        { key: 'b', text: 'B' },
+      ],
+      correctKey: 'b',
+      source: 'অনুশীলনী',
+      subject: 'Physics',
+      paper: '1st Paper',
+      chapterNumber: '02',
+      chapterTitle: 'ভেক্টর',
+      chapterKey: ch2Key,
+      topicNumber: '01',
+      topicTitle: 'Chapter 2 Vector Topic',
+      createdAt: 2,
+    },
+  ];
+
+  const allTopics = getAvailableTopicsForFilter(library, 'all', 'all', 'all');
+  assert.equal(allTopics.length, 2);
+
+  const ch1Topics = getAvailableTopicsForFilter(library, 'Physics', '1st Paper', ch1Key);
+  assert.equal(ch1Topics.length, 1);
+  assert.equal(ch1Topics[0].topicTitle, 'Chapter 1 Topic A');
+
+  const ch2Topics = getAvailableTopicsForFilter(library, 'all', 'all', ch2Key);
+  assert.equal(ch2Topics.length, 1);
+  assert.equal(ch2Topics[0].topicTitle, 'Chapter 2 Vector Topic');
+});
+
+test('filters quiz questions by specific chapter and source (MAT&DAT / অনুশীলনী / EXTRA)', () => {
+  const parsed = parseQuestionsText(SAMPLE_PHYSICS_TEXT);
+  const ch1Key = parsed.questions[0].chapterKey;
+
+  const sources = getAvailableSources(parsed.questions, 'all', 'all', ch1Key);
+  assert.deepEqual(
+    sources.map((s) => s.source),
+    ['MAT&DAT', 'অনুশীলনী', 'EXTRA']
+  );
+
+  const matDatQuiz = buildQuizQuestions(parsed.questions, {
+    chapterKey: ch1Key,
+    source: 'MAT&DAT',
+  });
+  assert.equal(matDatQuiz.length, 6);
+  assert.ok(matDatQuiz.every((q) => q.source === 'MAT&DAT'));
+
+  const extraQuiz = buildQuizQuestions(parsed.questions, {
+    chapterKey: ch1Key,
+    source: 'EXTRA',
+    limit: 4,
+  });
+  assert.equal(extraQuiz.length, 4);
+  assert.ok(extraQuiz.every((q) => q.source === 'EXTRA'));
+});
+
+test('default workspace settings hide answers by default', () => {
+  assert.equal(DEFAULT_SETTINGS.showAnswersByDefault, false);
+});
+
+test('orders chapters numerically regardless of import sequence (Ch 1, Ch 2, Ch 10)', () => {
+  const makeQ = (chNum: string, title: string): Question => ({
+    id: `id-${chNum}`,
+    numberLabel: '01',
+    text: `Q for ${chNum}`,
+    options: [
+      { key: 'a', text: 'A' },
+      { key: 'b', text: 'B' },
+    ],
+    correctKey: 'a',
+    source: 'MAT&DAT',
+    subject: 'Physics',
+    paper: '1st Paper',
+    chapterNumber: chNum,
+    chapterTitle: title,
+    chapterKey: buildChapterKey('Physics', '1st Paper', chNum, title),
+    topicNumber: '01',
+    topicTitle: 'Topic 1',
+    createdAt: 1,
+  });
+
+  // Imported out of order: 10, then 2, then 1
+  const outOfOrder = [
+    makeQ('10', 'আদর্শ গ্যাস'),
+    makeQ('02', 'ভেক্টর'),
+    makeQ('01', 'ভৌত জগৎ ও পরিমাপ'),
+  ];
+
+  const chapters = getAvailableChapters(outOfOrder, 'all', 'all');
+  assert.deepEqual(
+    chapters.map((c) => c.chapterNumber),
+    ['01', '02', '10']
+  );
+
+  const filtered = filterLibraryQuestions(outOfOrder, {
+    query: '',
+    subject: 'all',
+    paper: 'all',
+    chapterKey: 'all',
+    topicTitle: 'all',
+    source: 'all',
+  });
+  assert.deepEqual(
+    filtered.map((q) => q.chapterNumber),
+    ['01', '02', '10']
+  );
+});
