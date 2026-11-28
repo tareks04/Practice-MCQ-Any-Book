@@ -1,5 +1,61 @@
-import type { Question, WorkspaceSettings } from '../types';
+import type { Question, QuizMode, WorkspaceSettings } from '../types';
 import { toAsciiDigits } from './parser';
+
+export const EXAM_NEGATIVE_MARK = 0.25;
+
+export interface QuizScoreStats {
+  correct: number;
+  answered: number;
+  wrong: number;
+  skipped: number;
+  total: number;
+  penalty: number;
+  netScore: number;
+  percent: number;
+}
+
+export function formatScoreValue(value: number): string {
+  const rounded = Number(value.toFixed(2));
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0$/, '');
+}
+
+export function calculateQuizScore(
+  quizQuestions: Question[],
+  answers: Record<string, string>,
+  mode: QuizMode
+): QuizScoreStats {
+  let correct = 0;
+  let answered = 0;
+  for (const q of quizQuestions) {
+    const picked = answers[q.id];
+    if (picked) {
+      answered += 1;
+      if (picked.toLowerCase() === q.correctKey.toLowerCase()) {
+        correct += 1;
+      }
+    }
+  }
+  const total = quizQuestions.length;
+  const wrong = answered - correct;
+  const skipped = total - answered;
+  const penalty =
+    mode === 'exam' ? Number((wrong * EXAM_NEGATIVE_MARK).toFixed(2)) : 0;
+  const netScore =
+    mode === 'exam' ? Number((correct - penalty).toFixed(2)) : correct;
+  const percent =
+    total > 0 ? Math.max(0, Math.round((netScore / total) * 100)) : 0;
+
+  return {
+    correct,
+    answered,
+    wrong,
+    skipped,
+    total,
+    penalty,
+    netScore,
+    percent,
+  };
+}
 
 export const DEFAULT_SETTINGS: WorkspaceSettings = {
   workspaceName: 'My workspace',

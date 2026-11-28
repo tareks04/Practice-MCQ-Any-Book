@@ -9,7 +9,9 @@ import {
 import {
   DEFAULT_SETTINGS,
   buildQuizQuestions,
+  calculateQuizScore,
   filterLibraryQuestions,
+  formatScoreValue,
   getAvailableChapters,
   getAvailableSources,
   getAvailableTopicsForFilter,
@@ -197,4 +199,50 @@ test('orders chapters numerically regardless of import sequence (Ch 1, Ch 2, Ch 
     filtered.map((q) => q.chapterNumber),
     ['01', '02', '10']
   );
+});
+
+test('calculates -0.25 negative marking in exam mode and no penalty in practice mode', () => {
+  const makeQ = (id: string, correctKey: string): Question => ({
+    id,
+    numberLabel: id,
+    text: `Question ${id}`,
+    options: [
+      { key: 'a', text: 'A' },
+      { key: 'b', text: 'B' },
+    ],
+    correctKey,
+    source: 'MAT&DAT',
+    subject: 'Physics',
+    paper: '1st Paper',
+    chapterNumber: '01',
+    chapterTitle: 'ভৌত জগৎ ও পরিমাপ',
+    chapterKey: 'Physics||1st Paper||01||ভৌত জগৎ ও পরিমাপ',
+    topicNumber: '01',
+    topicTitle: 'Topic 1',
+    createdAt: 1,
+  });
+
+  const qs = [makeQ('q1', 'a'), makeQ('q2', 'b'), makeQ('q3', 'a'), makeQ('q4', 'b')];
+  // 2 correct (q1, q2), 1 wrong (q3), 1 skipped (q4)
+  const answers = { q1: 'a', q2: 'b', q3: 'b' };
+
+  const examStats = calculateQuizScore(qs, answers, 'exam');
+  assert.equal(examStats.correct, 2);
+  assert.equal(examStats.wrong, 1);
+  assert.equal(examStats.skipped, 1);
+  assert.equal(examStats.penalty, 0.25);
+  assert.equal(examStats.netScore, 1.75);
+  assert.equal(examStats.percent, 44);
+  assert.equal(formatScoreValue(examStats.netScore), '1.75');
+
+  const practiceStats = calculateQuizScore(qs, answers, 'practice');
+  assert.equal(practiceStats.penalty, 0);
+  assert.equal(practiceStats.netScore, 2);
+  assert.equal(practiceStats.percent, 50);
+
+  // All wrong in exam mode produces negative netScore and 0% floor
+  const allWrong = calculateQuizScore(qs, { q1: 'b', q2: 'a' }, 'exam');
+  assert.equal(allWrong.netScore, -0.5);
+  assert.equal(allWrong.percent, 0);
+  assert.equal(formatScoreValue(allWrong.netScore), '-0.5');
 });

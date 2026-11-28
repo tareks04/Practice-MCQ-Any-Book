@@ -12,6 +12,8 @@ import {
 import type { Question, QuizMode, QuizPreset } from '../types';
 import {
   buildQuizQuestions,
+  calculateQuizScore,
+  formatScoreValue,
   getAvailableChapters,
   getAvailablePapers,
   getAvailableSources,
@@ -174,22 +176,24 @@ export const QuizView: React.FC<QuizViewProps> = ({
     ? answers[activeQuestion.id]
     : undefined;
 
-  const scoreStats = useMemo(() => {
-    let correct = 0;
-    let answered = 0;
-    for (const q of quizQuestions) {
-      const picked = answers[q.id];
-      if (picked) {
-        answered += 1;
-        if (picked.toLowerCase() === q.correctKey.toLowerCase()) {
-          correct += 1;
-        }
-      }
+  const scoreStats = useMemo(
+    () => calculateQuizScore(quizQuestions, answers, mode),
+    [quizQuestions, answers, mode]
+  );
+
+  const handleSelectOption = (questionId: string, optionKey: string) => {
+    if (answers[questionId]) return;
+    setAnswers((prev) => {
+      if (prev[questionId]) return prev;
+      return {
+        ...prev,
+        [questionId]: optionKey,
+      };
+    });
+    if (mode === 'exam' && currentIndex < quizQuestions.length - 1) {
+      setCurrentIndex((i) => Math.min(quizQuestions.length - 1, i + 1));
     }
-    const total = quizQuestions.length;
-    const percent = total > 0 ? Math.round((correct / total) * 100) : 0;
-    return { correct, answered, wrong: answered - correct, total, percent };
-  }, [quizQuestions, answers]);
+  };
 
   const selectedChapterMeta = chapters.find(
     (c) => c.chapterKey === selectedChapterKey
@@ -445,6 +449,11 @@ export const QuizView: React.FC<QuizViewProps> = ({
                   Exam
                 </button>
               </div>
+              <p className="mt-1.5 text-[11px] text-[#7D7789] dark:text-[#9892A8]">
+                {mode === 'exam'
+                  ? 'One click only, auto-next question, -0.25 per wrong answer.'
+                  : 'Instant answer feedback, manual next, no negative marking.'}
+              </p>
             </div>
           </div>
 
@@ -514,6 +523,9 @@ export const QuizView: React.FC<QuizViewProps> = ({
           </div>
 
           <div className="flex items-center gap-4 text-[13px] font-mono-tabular text-[#555061] dark:text-[#CBC6D6]">
+            <span className="text-[11.5px] font-sans font-medium text-[#7D7789] dark:text-[#9892A8]">
+              {mode === 'exam' ? 'Exam (-0.25/wrong)' : 'Practice'}
+            </span>
             <span className="inline-flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-[#8B8696]" />
               {formatDuration(elapsedSeconds)}
@@ -534,21 +546,28 @@ export const QuizView: React.FC<QuizViewProps> = ({
 
         {/* Question Stage Card */}
         <div className="rounded-2xl bg-white dark:bg-[#17151E] border border-[#EAE6E1] dark:border-[#282433] p-5 sm:p-7 space-y-5">
-          <div className="flex flex-wrap items-center gap-2 text-[12px] text-[#7D7789] dark:text-[#9892A8]">
-            <span className="font-mono-tabular font-semibold text-[#5E586B] dark:text-[#C5C0D2]">
-              Q{activeQuestion.numberLabel}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="font-medium text-[#6D28D9] dark:text-violet-300">
-              {activeQuestion.source}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>{activeQuestion.topicTitle}</span>
-            {activeQuestion.examTag && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span>{activeQuestion.examTag}</span>
-              </>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#7D7789] dark:text-[#9892A8]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono-tabular font-semibold text-[#5E586B] dark:text-[#C5C0D2]">
+                Q{activeQuestion.numberLabel}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-medium text-[#6D28D9] dark:text-violet-300">
+                {activeQuestion.source}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{activeQuestion.topicTitle}</span>
+              {activeQuestion.examTag && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{activeQuestion.examTag}</span>
+                </>
+              )}
+            </div>
+            {mode === 'exam' && hasAnsweredCurrent && (
+              <span className="text-[11.5px] font-medium text-[#6D28D9] dark:text-violet-300">
+                Answer locked
+              </span>
             )}
           </div>
 
@@ -583,13 +602,8 @@ export const QuizView: React.FC<QuizViewProps> = ({
                 <button
                   key={opt.key}
                   type="button"
-                  disabled={mode === 'practice' && hasAnsweredCurrent}
-                  onClick={() =>
-                    setAnswers((prev) => ({
-                      ...prev,
-                      [activeQuestion.id]: opt.key,
-                    }))
-                  }
+                  disabled={hasAnsweredCurrent}
+                  onClick={() => handleSelectOption(activeQuestion.id, opt.key)}
                   className={`w-full flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl border text-left transition-colors cursor-pointer disabled:cursor-default ${optionClass}`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
@@ -698,15 +712,27 @@ export const QuizView: React.FC<QuizViewProps> = ({
       <div className="rounded-2xl bg-white dark:bg-[#17151E] border border-[#EAE6E1] dark:border-[#282433] p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
         <div>
           <p className="text-[11px] font-semibold tracking-widest uppercase text-[#7C3AED] dark:text-violet-300 mb-1">
-            Quiz summary
+            {mode === 'exam' ? 'Exam summary (-0.25/wrong)' : 'Quiz summary'}
           </p>
           <h1 className="text-[28px] sm:text-[34px] font-bold tracking-tight text-[#1E1B24] dark:text-[#F4F2F7] tabular-nums">
-            {scoreStats.correct} / {scoreStats.total} correct ({scoreStats.percent}%)
+            {mode === 'exam'
+              ? `Score: ${formatScoreValue(scoreStats.netScore)} / ${scoreStats.total} (${scoreStats.percent}%)`
+              : `${scoreStats.correct} / ${scoreStats.total} correct (${scoreStats.percent}%)`}
           </h1>
           <p className="text-[13.5px] text-[#6E6A78] dark:text-[#9892A8] mt-1 tabular-nums">
-            Answered {scoreStats.answered} · Wrong/Skipped{' '}
-            {scoreStats.total - scoreStats.correct} · Time{' '}
-            {formatDuration(elapsedSeconds)}
+            {mode === 'exam' ? (
+              <>
+                Correct {scoreStats.correct} (+{scoreStats.correct}) · Wrong{' '}
+                {scoreStats.wrong} (-{scoreStats.penalty.toFixed(2)}) · Skipped{' '}
+                {scoreStats.skipped} · Time {formatDuration(elapsedSeconds)}
+              </>
+            ) : (
+              <>
+                Answered {scoreStats.answered} · Wrong/Skipped{' '}
+                {scoreStats.total - scoreStats.correct} · Time{' '}
+                {formatDuration(elapsedSeconds)}
+              </>
+            )}
           </p>
         </div>
 
@@ -779,7 +805,17 @@ export const QuizView: React.FC<QuizViewProps> = ({
                       : 'text-rose-600 dark:text-rose-400'
                   }`}
                 >
-                  {isCorrect ? 'Correct' : picked ? 'Incorrect' : 'Skipped'}
+                  {mode === 'exam'
+                    ? isCorrect
+                      ? 'Correct (+1)'
+                      : picked
+                      ? 'Incorrect (-0.25)'
+                      : 'Skipped (0)'
+                    : isCorrect
+                    ? 'Correct'
+                    : picked
+                    ? 'Incorrect'
+                    : 'Skipped'}
                 </span>
               </div>
               <p className="text-[14.5px] font-medium text-[#1E1B24] dark:text-[#F4F2F7]">
