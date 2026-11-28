@@ -362,6 +362,255 @@ function extractTagsAndSource(prompt: string): {
   };
 }
 
+export interface JsonParseResult {
+  ok: boolean;
+  error?: string;
+  structure: ParsedStructure;
+}
+
+function emptyStructure(
+  overrides?: Partial<{
+    subject: string;
+    paper: string;
+    chapterNumber: string;
+    chapterTitle: string;
+  }>
+): ParsedStructure {
+  return {
+    subject: overrides?.subject?.trim() || 'General',
+    paper: overrides?.paper?.trim() || '1st Paper',
+    chapterNumber: overrides?.chapterNumber?.trim() || '01',
+    chapterTitle: overrides?.chapterTitle?.trim() || 'Imported Chapter',
+    declaredTotal: null,
+    topics: [],
+    sources: [],
+    questions: [],
+  };
+}
+
+function normalizeJsonOptions(rawOptions: unknown): OptionItem[] {
+  if (Array.isArray(rawOptions)) {
+    return rawOptions
+      .map((item, idx): OptionItem | null => {
+        const fallbackKey = String.fromCharCode(97 + idx);
+        if (typeof item === 'string') {
+          return { key: fallbackKey, text: item.trim() };
+        }
+        if (item && typeof item === 'object') {
+          const obj = item as Record<string, unknown>;
+          const rawKey = String(obj.key ?? obj.label ?? fallbackKey);
+          const text = String(obj.text ?? obj.value ?? obj.option ?? '').trim();
+          return {
+            key: normalizeOptionKey(rawKey) || fallbackKey,
+            text,
+          };
+        }
+        return null;
+      })
+      .filter((x): x is OptionItem => x !== null);
+  }
+
+  if (rawOptions && typeof rawOptions === 'object') {
+    return Object.entries(rawOptions as Record<string, unknown>).map(
+      ([rawKey, val]) => ({
+        key: normalizeOptionKey(rawKey),
+        text: String(val ?? '').trim(),
+      })
+    );
+  }
+
+  return [];
+}
+
+function resolveJsonCorrectKey(rawAnswer: unknown, options: OptionItem[]): string {
+  if (rawAnswer === null || rawAnswer === undefined) return '';
+  const rawStr = String(rawAnswer).trim();
+  if (!rawStr) return '';
+
+  const keyMatch = rawStr.match(/^\(?([a-dA-Dকখগঘ])\)?(?:\s|$|[.)])/);
+  if (keyMatch) {
+    return normalizeOptionKey(keyMatch[1]);
+  }
+
+  const normalized = normalizeOptionKey(rawStr);
+  if (options.some((o) => o.key.toLowerCase() === normalized)) {
+    return normalized;
+  }
+
+  const byText = options.find(
+    (o) => o.text.trim().toLowerCase() === rawStr.toLowerCase()
+  );
+  if (byText) {
+    return byText.key;
+  }
+
+  return normalized;
+}
+
+export function parseQuestionsJson(
+  jsonText: string,
+  overrides?: Partial<{
+    subject: string;
+    paper: string;
+    chapterNumber: string;
+    chapterTitle: string;
+  }>
+): JsonParseResult {
+  let parsedData: unknown;
+  try {
+    parsedData = JSON.parse(jsonText);
+  } catch {
+    return {
+      ok: false,
+      error: 'Invalid JSON file. Please check the syntax or export a fresh .json file from Qurio.',
+      structure: emptyStructure(overrides),
+    };
+  }
+
+  let rawItems: unknown[] = [];
+  let rootMeta: Record<string, unknown> = {};
+
+  if (Array.isArray(parsedData)) {
+    rawItems = parsedData;
+  } else if (parsedData && typeof parsedData === 'object') {
+    const obj = parsedData as Record<string, unknown>;
+    rootMeta = obj;
+    if (Array.isArray(obj.library)) {
+      rawItems = obj.library;
+    } else if (Array.isArray(obj.questions)) {
+      rawItems = obj.questions;
+    } else if (typeof obj.text === 'string' || typeof obj.question === 'string') {
+      rawItems = [obj];
+    }
+  }
+
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    return {
+      ok: false,
+      error: 'No questions found in this JSON file. Expected a list of MCQ objects or a Qurio JSON export.',
+      structure: emptyStructure(overrides),
+    };
+  }
+
+  const topicCounts = new Map<string, ParsedTopicSummary>();
+  const sourceCounts = new Map<string, number>();
+  const questions: DraftQuestion[] = [];
+
+  for (let index = 0; index < rawItems.length; index++) {
+    const entry = rawItems[index];
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+
+    const text = String(
+      item.text ?? item.question ?? item.prompt ?? item.title ?? ''
+    ).trim();
+    const options = normalizeJsonOptions(item.options ?? item.choices);
+    const correctKey = resolveJsonCorrectKey(
+      item.correctKey ?? item.answer ?? item.correctAnswer ?? item.correct ?? item.ans,
+      options
+    );
+
+    const subject =
+      overrides?.subject?.trim() ||
+      String(item.subject ?? rootMeta.subject ?? 'General').trim() ||
+      'General';
+    const paper =
+      overrides?.paper?.trim() ||
+      String(item.paper ?? rootMeta.paper ?? '1st Paper').trim() ||
+      '1st Paper';
+    const rawChapterNum =
+      overrides?.chapterNumber?.trim() ||
+      String(item.chapterNumber ?? rootMeta.chapterNumber ?? '01');
+    const chapterNumber = formatNumberLabel(rawChapterNum, 1);
+    const chapterTitle =
+      overrides?.chapterTitle?.trim() ||
+      String(item.chapterTitle ?? rootMeta.chapterTitle ?? 'Imported Chapter').trim() ||
+      'Imported Chapter';
+    const chapterKey = buildChapterKey(subject, paper, chapterNumber, chapterTitle);
+
+    const topicNumber = formatNumberLabel(
+      String(item.topicNumber ?? item.topicNo ?? '01'),
+      1
+    );
+    const topicTitle =
+      String(item.topicTitle ?? item.topic ?? 'General').trim() || 'General';
+    const source = String(item.source ?? 'General').trim() || 'General';
+    const numberLabel = formatNumberLabel(
+      String(item.numberLabel ?? item.number ?? item.no ?? index + 1),
+      index + 1
+    );
+
+    const examTag = item.examTag ? String(item.examTag).trim() : undefined;
+    const answerNote = item.answerNote
+      ? String(item.answerNote).trim()
+      : undefined;
+
+    const validation = validateQuestion({ text, options, correctKey });
+
+    sourceCounts.set(source, (sourceCounts.get(source) ?? 0) + 1);
+    const tKey = `${topicNumber}::${topicTitle}`;
+    const existingTopic = topicCounts.get(tKey);
+    if (existingTopic) {
+      existingTopic.count += 1;
+    } else {
+      topicCounts.set(tKey, {
+        number: topicNumber,
+        title: topicTitle,
+        count: 1,
+      });
+    }
+
+    questions.push({
+      id: `draft-json-${index}-${numberLabel}`,
+      numberLabel,
+      text,
+      options,
+      correctKey,
+      answerNote,
+      examTag,
+      source,
+      subject,
+      paper,
+      chapterNumber,
+      chapterTitle,
+      chapterKey,
+      topicNumber,
+      topicTitle,
+      createdAt:
+        typeof item.createdAt === 'number' ? item.createdAt : Date.now() + index,
+      issues: validation.issues,
+      needsAttention: validation.needsAttention,
+      selected: !validation.needsAttention,
+    });
+  }
+
+  if (questions.length === 0) {
+    return {
+      ok: false,
+      error: 'No valid question objects found in this JSON file.',
+      structure: emptyStructure(overrides),
+    };
+  }
+
+  const first = questions[0];
+  return {
+    ok: true,
+    structure: {
+      subject: overrides?.subject?.trim() || first.subject,
+      paper: overrides?.paper?.trim() || first.paper,
+      chapterNumber: overrides?.chapterNumber?.trim() || first.chapterNumber,
+      chapterTitle: overrides?.chapterTitle?.trim() || first.chapterTitle,
+      declaredTotal: null,
+      topics: Array.from(topicCounts.values()),
+      sources: Array.from(sourceCounts.entries()).map(([name, count]) => ({
+        name,
+        count,
+      })),
+      questions,
+    },
+  };
+}
+
 export function parseQuestionsText(
   rawText: string,
   overrides?: Partial<{
@@ -371,6 +620,15 @@ export function parseQuestionsText(
     chapterTitle: string;
   }>
 ): ParsedStructure {
+  const trimmed = rawText.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    const jsonResult = parseQuestionsJson(trimmed, overrides);
+    if (jsonResult.ok) {
+      return jsonResult.structure;
+    }
+    return emptyStructure(overrides);
+  }
+
   const normalizedText = rawText.replace(/\r\n/g, '\n');
   const lines = normalizedText.split('\n');
   const meta = parseHeaderMetadata(lines);

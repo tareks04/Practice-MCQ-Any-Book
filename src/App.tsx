@@ -216,19 +216,35 @@ export default function App() {
     });
 
     if (incoming.length > 0) {
-      const first = incoming[0];
+      const byChapter = new Map<
+        string,
+        { first: Question; count: number }
+      >();
+      for (const q of incoming) {
+        const existing = byChapter.get(q.chapterKey);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          byChapter.set(q.chapterKey, { first: q, count: 1 });
+        }
+      }
+      const now = Date.now();
+      const newEntries: RecentImportEntry[] = Array.from(
+        byChapter.entries()
+      ).map(([chapterKey, { first, count }], idx) => ({
+        id: `rec-${now}-${idx}`,
+        subject: first.subject,
+        paper: first.paper,
+        chapterNumber: first.chapterNumber,
+        chapterTitle: first.chapterTitle,
+        chapterKey,
+        count,
+        importedAt: now,
+      }));
+      const importedKeys = new Set(byChapter.keys());
       setRecentImports((prev) => [
-        {
-          id: `rec-${Date.now()}`,
-          subject: first.subject,
-          paper: first.paper,
-          chapterNumber: first.chapterNumber,
-          chapterTitle: first.chapterTitle,
-          chapterKey: first.chapterKey,
-          count: incoming.length,
-          importedAt: Date.now(),
-        },
-        ...prev.filter((r) => r.chapterKey !== first.chapterKey),
+        ...newEntries,
+        ...prev.filter((r) => !importedKeys.has(r.chapterKey)),
       ]);
     }
 
@@ -284,17 +300,21 @@ export default function App() {
     try {
       const txt = await file.text();
       const data = JSON.parse(txt);
-      if (Array.isArray(data.library)) {
-        setLibrary(data.library);
-      }
-      if (Array.isArray(data.customSubjects)) {
-        setCustomSubjects(data.customSubjects);
-      }
-      if (Array.isArray(data.recentImports)) {
-        setRecentImports(data.recentImports);
-      }
-      if (data.settings && typeof data.settings === 'object') {
-        setSettings((prev) => ({ ...prev, ...data.settings }));
+      if (Array.isArray(data)) {
+        setLibrary([...data].sort(compareQuestionsOrder));
+      } else if (data && typeof data === 'object') {
+        if (Array.isArray(data.library)) {
+          setLibrary([...data.library].sort(compareQuestionsOrder));
+        }
+        if (Array.isArray(data.customSubjects)) {
+          setCustomSubjects(data.customSubjects);
+        }
+        if (Array.isArray(data.recentImports)) {
+          setRecentImports(data.recentImports);
+        }
+        if (data.settings && typeof data.settings === 'object') {
+          setSettings((prev) => ({ ...prev, ...data.settings }));
+        }
       }
       setActiveView('library');
     } catch {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   SAMPLE_PHYSICS_TEXT,
   buildChapterKey,
+  parseQuestionsJson,
   parseQuestionsText,
   validateQuestion,
 } from './parser';
@@ -245,4 +246,69 @@ test('calculates -0.25 negative marking in exam mode and no penalty in practice 
   assert.equal(allWrong.netScore, -0.5);
   assert.equal(allWrong.percent, 0);
   assert.equal(formatScoreValue(allWrong.netScore), '-0.5');
+});
+
+test('parses exported JSON arrays, backup objects, and generic MCQ JSON files', () => {
+  const exportedLibraryJson = JSON.stringify([
+    {
+      numberLabel: '01',
+      text: 'ভেক্টর রাশি কোনটি?',
+      options: [
+        { key: 'a', text: 'দ্রুতি' },
+        { key: 'b', text: 'বেগ' },
+      ],
+      correctKey: 'b',
+      source: 'MAT&DAT',
+      subject: 'Physics',
+      paper: '1st Paper',
+      chapterNumber: '02',
+      chapterTitle: 'ভেক্টর',
+      topicNumber: '01',
+      topicTitle: 'ভেক্টর পরিচিতি',
+    },
+  ]);
+
+  const parsedArr = parseQuestionsJson(exportedLibraryJson);
+  assert.equal(parsedArr.ok, true);
+  assert.equal(parsedArr.structure.questions.length, 1);
+  assert.equal(parsedArr.structure.questions[0].chapterNumber, '02');
+  assert.equal(parsedArr.structure.questions[0].correctKey, 'b');
+  assert.equal(parsedArr.structure.questions[0].needsAttention, false);
+
+  // Also works through parseQuestionsText auto-detection
+  const autoDetected = parseQuestionsText(exportedLibraryJson);
+  assert.equal(autoDetected.questions.length, 1);
+  assert.equal(autoDetected.chapterTitle, 'ভেক্টর');
+
+  // Backup format { library: [...] } and generic MCQ fields
+  const genericAndBackup = JSON.stringify({
+    subject: 'Chemistry',
+    paper: '1st Paper',
+    chapterNumber: '3',
+    chapterTitle: 'মৌলের পর্যায়বৃত্ত ধর্ম',
+    questions: [
+      {
+        question: 'Which orbital has spherical shape?',
+        options: ['s', 'p', 'd', 'f'],
+        answer: 's',
+        source: 'EXTRA',
+      },
+      {
+        question: 'Incomplete question without answer',
+        options: { a: 'One', b: 'Two' },
+      },
+    ],
+  });
+
+  const parsedGeneric = parseQuestionsJson(genericAndBackup);
+  assert.equal(parsedGeneric.ok, true);
+  assert.equal(parsedGeneric.structure.questions.length, 2);
+  assert.equal(parsedGeneric.structure.questions[0].correctKey, 'a');
+  assert.equal(parsedGeneric.structure.questions[0].needsAttention, false);
+  assert.equal(parsedGeneric.structure.questions[1].needsAttention, true);
+
+  // Invalid JSON returns ok: false with error message
+  const invalidRes = parseQuestionsJson('{bad json');
+  assert.equal(invalidRes.ok, false);
+  assert.ok(invalidRes.error);
 });

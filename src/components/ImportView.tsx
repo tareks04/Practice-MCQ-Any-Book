@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ParsedStructure } from '../types';
-import { SAMPLE_PHYSICS_TEXT } from '../utils/parser';
+import { parseQuestionsJson, SAMPLE_PHYSICS_TEXT } from '../utils/parser';
 
 interface ImportViewProps {
   rawText: string;
@@ -50,6 +50,7 @@ export const ImportView: React.FC<ImportViewProps> = ({
   const [showHowItWorks, setShowHowItWorks] = useState(false);
   const [showFormatGuide, setShowFormatGuide] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleFileUpload = async (file: File | undefined) => {
@@ -57,10 +58,39 @@ export const ImportView: React.FC<ImportViewProps> = ({
     setUploadError(null);
     try {
       const content = await file.text();
+      const trimmed = content.trim();
+      const looksLikeJson =
+        file.name.toLowerCase().endsWith('.json') ||
+        file.type === 'application/json' ||
+        trimmed.startsWith('{') ||
+        trimmed.startsWith('[');
+
+      if (looksLikeJson) {
+        const result = parseQuestionsJson(trimmed);
+        if (!result.ok) {
+          setUploadError(
+            result.error ||
+              'Could not read MCQs from that JSON file. Please check the format.'
+          );
+          return;
+        }
+      } else if (!trimmed) {
+        setUploadError('The selected file is empty.');
+        return;
+      }
+
+      onChangeOverrides({
+        subject: '',
+        paper: '',
+        chapterNumber: '',
+        chapterTitle: '',
+      });
       onChangeText(content);
       setInputMode('paste');
     } catch {
-      setUploadError('Could not read that file. Please try a .txt or .md file.');
+      setUploadError(
+        'Could not read that file. Please try a valid .txt, .json, or .md file.'
+      );
     }
   };
 
@@ -132,35 +162,60 @@ export const ImportView: React.FC<ImportViewProps> = ({
           className="w-full px-4 py-3.5 bg-transparent font-mono text-[12.5px] leading-[1.7] text-[#2A2633] dark:text-[#E7E3F0] placeholder:text-[#A49EAE] dark:placeholder:text-[#5F596E] focus:outline-none resize-y"
         />
       ) : (
-        <div className="p-8 text-center">
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDragging(false);
+            handleFileUpload(e.dataTransfer.files?.[0]);
+          }}
+          className={`p-8 text-center transition-colors ${
+            isDragging ? 'bg-[#F4EFFD]/60 dark:bg-violet-950/30' : ''
+          }`}
+        >
           <input
             ref={fileInputRef}
             type="file"
-            accept=".txt,.md,.csv"
+            accept=".txt,.json,.md,.csv,application/json,text/plain"
+            aria-label="Upload TXT or JSON question file"
+            data-testid="upload-file-input"
             className="hidden"
-            onChange={(e) => handleFileUpload(e.target.files?.[0])}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              handleFileUpload(file);
+            }}
           />
           <div className="w-11 h-11 rounded-2xl bg-[#F4EFFD] dark:bg-violet-950/60 text-[#7C3AED] dark:text-violet-300 flex items-center justify-center mx-auto mb-3">
             <FileText className="w-5 h-5" />
           </div>
           <p className="text-[14px] font-medium text-[#1E1B24] dark:text-[#F4F2F7] mb-1">
-            Import a plain-text question sheet
+            Import a TXT or JSON question file
           </p>
           <p className="text-[12.5px] text-[#7D7789] dark:text-[#9892A8] mb-4">
-            Supports UTF-8 `.txt` or `.md` files with English and বাংলা MCQs.
+            Supports UTF-8 <code className="font-mono">.txt</code>,{' '}
+            <code className="font-mono">.md</code>, and exported{' '}
+            <code className="font-mono">.json</code> MCQ files (English &amp; বাংলা).
           </p>
           {uploadError && (
-            <p className="text-[12.5px] text-rose-600 dark:text-rose-400 mb-3">
+            <p
+              role="alert"
+              className="text-[12.5px] text-rose-600 dark:text-rose-400 mb-3"
+            >
               {uploadError}
             </p>
           )}
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-[13px] font-medium transition-colors"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-[13px] font-medium transition-colors cursor-pointer"
           >
             <Upload className="w-4 h-4" />
-            <span>Choose file</span>
+            <span>Choose .txt or .json file</span>
           </button>
         </div>
       )}
@@ -555,9 +610,9 @@ export const ImportView: React.FC<ImportViewProps> = ({
             <ol className="space-y-3 text-[13.5px] text-[#4B4657] dark:text-[#C5C0D2]">
               <li>
                 <strong className="text-[#1E1B24] dark:text-white">
-                  1. Paste or upload your sheet:
+                  1. Paste text or upload a file:
                 </strong>{' '}
-                Include chapter headers, TOPIC headings, `(a)–(d)` options, and `উত্তর:` or `Answer:` lines.
+                Paste questions or upload a `.txt` or `.json` file with chapter headers, TOPIC headings, `(a)–(d)` options, and `উত্তর:` or `Answer:` lines.
               </li>
               <li>
                 <strong className="text-[#1E1B24] dark:text-white">
