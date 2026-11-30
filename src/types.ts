@@ -5,6 +5,7 @@ export type ActiveView =
   | 'library'
   | 'quiz'
   | 'mistakes'
+  | 'saved'
   | 'subjects'
   | 'topics'
   | 'settings';
@@ -86,6 +87,12 @@ export interface MistakeEntry {
   lastWrongAt: number;
   mistakeFileKey: string;
   mistakeFileName: string;
+}
+
+export interface SavedEntry {
+  id: string;
+  question: Question;
+  savedAt: number;
 }
 
 export interface WorkspaceSettings {

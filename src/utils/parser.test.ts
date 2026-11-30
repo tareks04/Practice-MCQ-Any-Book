@@ -23,7 +23,19 @@ import {
   groupMistakeFiles,
   upsertMistake,
 } from './mistakes';
-import type { MistakeEntry, Question } from '../types';
+import {
+  isQuestionSaved,
+  sortSavedEntries,
+  toggleSavedQuestion,
+} from './saved';
+import {
+  STORAGE_QUOTA_BYTES,
+  STORAGE_QUOTA_MB,
+  calculateStoragePercent,
+  estimateWorkspaceBytes,
+  formatBytes,
+} from './storage';
+import type { MistakeEntry, Question, SavedEntry } from '../types';
 
 test('parses sample bilingual Physics text with 18 questions, 2 topics, and 3 sources', () => {
   const parsed = parseQuestionsText(SAMPLE_PHYSICS_TEXT);
@@ -377,3 +389,74 @@ test('saves wrong answers into mistakes files named by subject-paper-chapter-top
     ['02', '10']
   );
 });
+
+test('toggles, deduplicates, and sorts saved questions across quiz modes', () => {
+  const makeQ = (id: string, chNum: string, qNum: string): Question => ({
+    id,
+    numberLabel: qNum,
+    text: `Saved Q ${id}`,
+    options: [
+      { key: 'a', text: 'One' },
+      { key: 'b', text: 'Two' },
+    ],
+    correctKey: 'a',
+    source: 'MAT&DAT',
+    subject: 'Physics',
+    paper: '1st Paper',
+    chapterNumber: chNum,
+    chapterTitle: `Chapter ${chNum}`,
+    chapterKey: buildChapterKey('Physics', '1st Paper', chNum, `Chapter ${chNum}`),
+    topicNumber: '01',
+    topicTitle: 'Topic 1',
+    createdAt: 1,
+  });
+
+  const q10 = makeQ('q10', '10', '01');
+  const q02 = makeQ('q02', '02', '05');
+
+  let saved: SavedEntry[] = [];
+  assert.equal(isQuestionSaved(saved, q10), false);
+
+  // Save q10 and q02
+  saved = toggleSavedQuestion(saved, q10, 100);
+  saved = toggleSavedQuestion(saved, q02, 200);
+  assert.equal(saved.length, 2);
+  assert.equal(isQuestionSaved(saved, q10), true);
+  assert.equal(isQuestionSaved(saved, q02), true);
+
+  // Sorting orders Chapter 02 before Chapter 10
+  const sorted = sortSavedEntries(saved);
+  assert.deepEqual(
+    sorted.map((s) => s.question.chapterNumber),
+    ['02', '10']
+  );
+
+  // Toggling q10 again removes it
+  saved = toggleSavedQuestion(saved, q10, 300);
+  assert.equal(saved.length, 1);
+  assert.equal(isQuestionSaved(saved, q10), false);
+  assert.equal(isQuestionSaved(saved, q02), true);
+});
+
+test('calculates storage quota percentage against 100 MB capacity', () => {
+  assert.equal(STORAGE_QUOTA_MB, 100);
+  assert.equal(STORAGE_QUOTA_BYTES, 100 * 1024 * 1024);
+  assert.equal(calculateStoragePercent(0), 2);
+  assert.equal(calculateStoragePercent(5 * 1024 * 1024), 5);
+  assert.equal(calculateStoragePercent(50 * 1024 * 1024), 50);
+  assert.equal(calculateStoragePercent(100 * 1024 * 1024), 100);
+  assert.equal(calculateStoragePercent(150 * 1024 * 1024), 100);
+  assert.equal(formatBytes(5 * 1024 * 1024), '5.00 MB');
+
+  const est = estimateWorkspaceBytes({
+    rawTextLength: 1000,
+    libraryCount: 10000,
+    mistakesCount: 50,
+    savedCount: 25,
+    settingsObj: DEFAULT_SETTINGS,
+    sampleQuestionBytes: 400,
+  });
+  assert.ok(est > 4_000_000);
+});
+
+

@@ -210,7 +210,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             Your data. Your call.
           </h2>
           <p className="text-[13px] text-[#7D7789] dark:text-[#9892A8]">
-            Qurio works entirely in this browser. Keep a backup before clearing browser data.
+            Qurio stores up to 100 MB offline in this browser. Keep a backup before clearing browser data.
           </p>
         </div>
 
@@ -221,7 +221,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Take your library with you
               </div>
               <div className="text-[12.5px] text-[#7D7789] dark:text-[#9892A8] tabular-nums">
-                Export all {questions.length} questions, subjects, and preferences as JSON.
+                Export all {questions.length} questions, mistakes, saved MCQs, subjects, and preferences as JSON.
               </div>
             </div>
             <button

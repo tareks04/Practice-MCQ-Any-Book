@@ -17,6 +17,7 @@ const VIEW_LABELS: Record<ActiveView, string> = {
   library: 'Question library',
   quiz: 'MCQ Quiz',
   mistakes: 'Mistakes',
+  saved: 'Saved',
   subjects: 'Subjects',
   topics: 'Topics',
   settings: 'Settings',
@@ -34,16 +35,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const initial = workspaceName.trim().charAt(0).toUpperCase() || 'M';
 
   return (
-    <header className="sticky top-0 z-30 bg-[#FAF9F7]/90 dark:bg-[#0E0D12]/90 backdrop-blur-md border-b border-[#EAE6E1] dark:border-[#242130]">
-      <div
-        data-testid="mobile-header-banner"
-        className="md:hidden px-4 py-1.5 bg-[#F4EFFD]/90 dark:bg-[#161224]/95 border-b border-violet-200/70 dark:border-violet-900/50 flex items-center justify-center"
-      >
-        <span className="text-[13px] font-bold tracking-wide text-[#6D28D9] dark:text-violet-300">
-          To DMC
-        </span>
-      </div>
-
+    <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top,0px)] bg-[#FAF9F7]/90 dark:bg-[#0E0D12]/90 backdrop-blur-md border-b border-[#EAE6E1] dark:border-[#242130]">
       <div className="h-14 px-4 sm:px-7 flex items-center justify-between gap-4">
         {/* Left breadcrumb */}
         <div className="flex items-center gap-2.5 min-w-0">

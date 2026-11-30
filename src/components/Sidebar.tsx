@@ -2,6 +2,7 @@ import React from 'react';
 import {
   AlertCircle,
   BookOpen,
+  Bookmark,
   CheckSquare,
   ChevronDown,
   ChevronRight,
@@ -14,6 +15,11 @@ import {
   X,
 } from 'lucide-react';
 import type { ActiveView, RecentImportEntry } from '../types';
+import {
+  STORAGE_QUOTA_MB,
+  calculateStoragePercent,
+  formatBytes,
+} from '../utils/storage';
 
 interface SidebarProps {
   activeView: ActiveView;
@@ -21,6 +27,7 @@ interface SidebarProps {
   workspaceName: string;
   libraryCount: number;
   mistakesCount: number;
+  savedCount: number;
   subjects: Array<{ name: string; count: number }>;
   recentImports: RecentImportEntry[];
   storageBytes: number;
@@ -31,18 +38,13 @@ interface SidebarProps {
   onCloseMobile: () => void;
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
 export const Sidebar: React.FC<SidebarProps> = ({
   activeView,
   onNavigate,
   workspaceName,
   libraryCount,
   mistakesCount,
+  savedCount,
   subjects,
   recentImports,
   storageBytes,
@@ -81,6 +83,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       badge: mistakesCount,
     },
     {
+      id: 'saved',
+      label: 'Saved',
+      icon: <Bookmark className="w-4 h-4 shrink-0" />,
+      badge: savedCount,
+    },
+    {
       id: 'subjects',
       label: 'Subjects',
       icon: <Layers className="w-4 h-4 shrink-0" />,
@@ -92,15 +100,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
   ];
 
-  const storagePercent = Math.min(
-    100,
-    Math.max(2, Math.round((storageBytes / (5 * 1024 * 1024)) * 100))
-  );
+  const storagePercent = calculateStoragePercent(storageBytes);
 
   const sidebarContent = (
     <aside
       aria-label="Workspace sidebar"
-      className="flex flex-col h-full w-[252px] bg-[#FAF9F7] dark:bg-[#121118] border-r border-[#EAE6E1] dark:border-[#262332] px-3.5 py-4 select-none"
+      className="flex flex-col h-full w-[252px] bg-[#FAF9F7] dark:bg-[#121118] border-r border-[#EAE6E1] dark:border-[#262332] px-3.5 pb-4 pt-[max(1rem,env(safe-area-inset-top,0px))] select-none"
     >
       {/* Brand header */}
       <div className="flex items-center justify-between px-2 mb-4">
@@ -322,8 +327,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             />
           </div>
           <div className="flex items-center justify-between text-[11px]">
-            <span className="text-[#8B8696] dark:text-[#8C869C] tabular-nums">
-              {formatBytes(storageBytes)} used
+            <span
+              data-testid="sidebar-storage-usage"
+              className="text-[#8B8696] dark:text-[#8C869C] tabular-nums"
+            >
+              {formatBytes(storageBytes)} / {STORAGE_QUOTA_MB} MB
             </span>
             <button
               type="button"

@@ -64,6 +64,13 @@ export const DEFAULT_SETTINGS: WorkspaceSettings = {
   showAnswersByDefault: false, // By default, all answers are hidden until clicked
 };
 
+const FAST_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'variant' });
+
+function fastLocaleCompare(a: string, b: string): number {
+  if (a === b) return 0;
+  return FAST_COLLATOR.compare(a, b);
+}
+
 export function compareNumericStrings(a: string, b: string): number {
   const numA = Number.parseInt(toAsciiDigits(a).replace(/[^\d]/g, ''), 10);
   const numB = Number.parseInt(toAsciiDigits(b).replace(/[^\d]/g, ''), 10);
@@ -75,7 +82,7 @@ export function compareNumericStrings(a: string, b: string): number {
   if (validA !== validB) {
     return validA ? -1 : 1;
   }
-  return a.localeCompare(b);
+  return fastLocaleCompare(a, b);
 }
 
 export function compareChapters(
@@ -92,13 +99,13 @@ export function compareChapters(
     chapterTitle: string;
   }
 ): number {
-  const subjCmp = a.subject.localeCompare(b.subject);
+  const subjCmp = fastLocaleCompare(a.subject, b.subject);
   if (subjCmp !== 0) return subjCmp;
-  const paperCmp = a.paper.localeCompare(b.paper);
+  const paperCmp = fastLocaleCompare(a.paper, b.paper);
   if (paperCmp !== 0) return paperCmp;
   const chNumCmp = compareNumericStrings(a.chapterNumber, b.chapterNumber);
   if (chNumCmp !== 0) return chNumCmp;
-  return a.chapterTitle.localeCompare(b.chapterTitle);
+  return fastLocaleCompare(a.chapterTitle, b.chapterTitle);
 }
 
 export function compareQuestionsOrder(a: Question, b: Question): number {
@@ -106,7 +113,7 @@ export function compareQuestionsOrder(a: Question, b: Question): number {
   if (chCmp !== 0) return chCmp;
   const topicCmp = compareNumericStrings(a.topicNumber, b.topicNumber);
   if (topicCmp !== 0) return topicCmp;
-  const topicTitleCmp = a.topicTitle.localeCompare(b.topicTitle);
+  const topicTitleCmp = fastLocaleCompare(a.topicTitle, b.topicTitle);
   if (topicTitleCmp !== 0) return topicTitleCmp;
   return compareNumericStrings(a.numberLabel, b.numberLabel);
 }

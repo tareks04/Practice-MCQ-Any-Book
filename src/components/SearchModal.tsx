@@ -1,7 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useDeferredValue, useMemo, useState } from 'react';
 import { ArrowRight, Search, X } from 'lucide-react';
 import type { Question } from '../types';
-import { compareQuestionsOrder } from '../utils/filters';
 
 interface SearchModalProps {
   questions: Question[];
@@ -15,23 +14,27 @@ export const SearchModal: React.FC<SearchModalProps> = ({
   onSelectResult,
 }) => {
   const [term, setTerm] = useState('');
+  const deferredTerm = useDeferredValue(term);
 
   const matches = useMemo(() => {
-    const ordered = [...questions].sort(compareQuestionsOrder);
-    const q = term.trim().toLowerCase();
-    if (!q) return ordered.slice(0, 8);
-    return ordered
-      .filter((item) => {
-        return (
-          item.text.toLowerCase().includes(q) ||
-          item.topicTitle.toLowerCase().includes(q) ||
-          item.chapterTitle.toLowerCase().includes(q) ||
-          item.source.toLowerCase().includes(q) ||
-          item.options.some((o) => o.text.toLowerCase().includes(q))
-        );
-      })
-      .slice(0, 12);
-  }, [questions, term]);
+    const q = deferredTerm.trim().toLowerCase();
+    if (!q) return questions.slice(0, 8);
+    const out: Question[] = [];
+    for (let i = 0; i < questions.length; i++) {
+      const item = questions[i];
+      if (
+        item.text.toLowerCase().includes(q) ||
+        item.topicTitle.toLowerCase().includes(q) ||
+        item.chapterTitle.toLowerCase().includes(q) ||
+        item.source.toLowerCase().includes(q) ||
+        item.options.some((o) => o.text.toLowerCase().includes(q))
+      ) {
+        out.push(item);
+        if (out.length >= 12) break;
+      }
+    }
+    return out;
+  }, [questions, deferredTerm]);
 
   return (
     <div

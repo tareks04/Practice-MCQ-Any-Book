@@ -51,7 +51,11 @@ export const ImportView: React.FC<ImportViewProps> = ({
   const [showFormatGuide, setShowFormatGuide] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [forceShowLargeRaw, setForceShowLargeRaw] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const LARGE_TEXT_THRESHOLD = 120_000;
+  const isLargePayload = rawText.length > LARGE_TEXT_THRESHOLD && !forceShowLargeRaw;
 
   const handleFileUpload = async (file: File | undefined) => {
     if (!file) return;
@@ -79,6 +83,7 @@ export const ImportView: React.FC<ImportViewProps> = ({
         return;
       }
 
+      setForceShowLargeRaw(false);
       onChangeOverrides({
         subject: '',
         paper: '',
@@ -153,14 +158,56 @@ export const ImportView: React.FC<ImportViewProps> = ({
       </div>
 
       {inputMode === 'paste' ? (
-        <textarea
-          aria-label="Paste your questions"
-          value={rawText}
-          onChange={(e) => onChangeText(e.target.value)}
-          placeholder={`Physics 1st Paper - Chapter 01: Chapter title\n\nTOPIC 1: Your topic\n\n01. Paste your question here... [Source: MAT&DAT]\n(a) Option one (b) Option two\n(c) Option three (d) Option four\nAnswer: (b) Option two`}
-          rows={editorExpanded ? 22 : 16}
-          className="w-full px-4 py-3.5 bg-transparent font-mono text-[12.5px] leading-[1.7] text-[#2A2633] dark:text-[#E7E3F0] placeholder:text-[#A49EAE] dark:placeholder:text-[#5F596E] focus:outline-none resize-y"
-        />
+        isLargePayload ? (
+          <div className="p-6 sm:p-8 space-y-4">
+            <div className="rounded-xl bg-[#FAF9F7] dark:bg-[#121017] border border-[#EFECE7] dark:border-[#262332] p-4 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[13.5px] font-semibold text-[#1E1B24] dark:text-[#F4F2F7]">
+                  Large MCQ import ready ({parsed.questions.length.toLocaleString()} detected)
+                </span>
+                <span className="text-[12px] font-mono-tabular text-[#6D28D9] dark:text-violet-300">
+                  {(rawText.length / 1024).toFixed(1)} KB
+                </span>
+              </div>
+              <p className="text-[12.5px] text-[#6E6A78] dark:text-[#9892A8]">
+                Raw editor preview is paused for large imports to keep typing and navigation fast. Click{' '}
+                <strong className="text-[#1E1B24] dark:text-[#F4F2F7]">Organize questions</strong>{' '}
+                to review and save, or edit raw text below if needed.
+              </p>
+              <pre className="mt-2 p-3 rounded-lg bg-white dark:bg-[#17151E] border border-[#EAE6E1] dark:border-[#282433] text-[11.5px] font-mono text-[#555061] dark:text-[#B4AEC2] max-h-40 overflow-hidden whitespace-pre-wrap">
+                {rawText.slice(0, 600)}…
+              </pre>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setForceShowLargeRaw(true)}
+                className="px-3.5 py-1.5 rounded-xl border border-[#E5E0D8] dark:border-[#2E2A3B] text-[12.5px] font-medium text-[#3E3A47] dark:text-[#E2DFF0] hover:border-violet-400"
+              >
+                Edit raw text anyway
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setForceShowLargeRaw(false);
+                  onChangeText('');
+                }}
+                className="px-3.5 py-1.5 rounded-xl border border-[#E5E0D8] dark:border-[#2E2A3B] text-[12.5px] font-medium text-rose-600 dark:text-rose-400 hover:border-rose-400"
+              >
+                Clear loaded text
+              </button>
+            </div>
+          </div>
+        ) : (
+          <textarea
+            aria-label="Paste your questions"
+            value={rawText}
+            onChange={(e) => onChangeText(e.target.value)}
+            placeholder={`Physics 1st Paper - Chapter 01: Chapter title\n\nTOPIC 1: Your topic\n\n01. Paste your question here... [Source: MAT&DAT]\n(a) Option one (b) Option two\n(c) Option three (d) Option four\nAnswer: (b) Option two`}
+            rows={editorExpanded ? 22 : 16}
+            className="w-full px-4 py-3.5 bg-transparent font-mono text-[12.5px] leading-[1.7] text-[#2A2633] dark:text-[#E7E3F0] placeholder:text-[#A49EAE] dark:placeholder:text-[#5F596E] focus:outline-none resize-y"
+          />
+        )
       ) : (
         <div
           onDragOver={(e) => {

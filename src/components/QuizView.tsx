@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Bookmark,
   CheckCircle2,
   Clock,
   Play,
@@ -9,7 +10,7 @@ import {
   Shuffle,
   XCircle,
 } from 'lucide-react';
-import type { Question, QuizMode, QuizPreset } from '../types';
+import type { Question, QuizMode, QuizPreset, SavedEntry } from '../types';
 import {
   buildQuizQuestions,
   calculateQuizScore,
@@ -20,6 +21,7 @@ import {
   getAvailableSubjects,
   getAvailableTopicsForFilter,
 } from '../utils/filters';
+import { isQuestionSaved } from '../utils/saved';
 
 interface QuizViewProps {
   questions: Question[];
@@ -27,6 +29,8 @@ interface QuizViewProps {
   onClearPreset: () => void;
   onGoToImport: () => void;
   onRecordMistake?: (question: Question, pickedKey: string) => void;
+  savedEntries?: SavedEntry[];
+  onToggleSaveQuestion?: (question: Question) => void;
 }
 
 type QuizStage = 'setup' | 'running' | 'results';
@@ -37,6 +41,8 @@ export const QuizView: React.FC<QuizViewProps> = ({
   onClearPreset,
   onGoToImport,
   onRecordMistake,
+  savedEntries = [],
+  onToggleSaveQuestion,
 }) => {
   const subjects = useMemo(() => getAvailableSubjects(questions), [questions]);
 
@@ -57,7 +63,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
   );
   const [questionLimit, setQuestionLimit] = useState<number>(0); // 0 = all available
   const [shuffle, setShuffle] = useState<boolean>(false);
-  const [mode, setMode] = useState<QuizMode>('practice');
+  const [mode, setMode] = useState<QuizMode>('exam');
 
   const [stage, setStage] = useState<QuizStage>('setup');
   const [quizQuestions, setQuizQuestions] = useState<Question[]>([]);
@@ -96,7 +102,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
       setSelectedChapterKey(preset.chapterKey || 'all');
       setSelectedSource(preset.source || 'all');
       setSelectedTopic(preset.topicTitle || 'all');
-      if (preset.mode) setMode(preset.mode);
+      setMode(preset.mode || 'exam');
       setStage('setup');
       onClearPreset();
     }
@@ -459,17 +465,6 @@ export const QuizView: React.FC<QuizViewProps> = ({
               <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#FAF9F7] dark:bg-[#121017] border border-[#E5E0D8] dark:border-[#2E2A3B]">
                 <button
                   type="button"
-                  onClick={() => setMode('practice')}
-                  className={`py-1.5 px-2 rounded-lg text-[12.5px] font-medium transition-colors ${
-                    mode === 'practice'
-                      ? 'bg-white dark:bg-[#23202E] text-[#6D28D9] dark:text-violet-300 shadow-xs'
-                      : 'text-[#6E6A78] dark:text-[#9892A8]'
-                  }`}
-                >
-                  Practice
-                </button>
-                <button
-                  type="button"
                   onClick={() => setMode('exam')}
                   className={`py-1.5 px-2 rounded-lg text-[12.5px] font-medium transition-colors ${
                     mode === 'exam'
@@ -478,6 +473,17 @@ export const QuizView: React.FC<QuizViewProps> = ({
                   }`}
                 >
                   Exam
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode('practice')}
+                  className={`py-1.5 px-2 rounded-lg text-[12.5px] font-medium transition-colors ${
+                    mode === 'practice'
+                      ? 'bg-white dark:bg-[#23202E] text-[#6D28D9] dark:text-violet-300 shadow-xs'
+                      : 'text-[#6E6A78] dark:text-[#9892A8]'
+                  }`}
+                >
+                  Practice
                 </button>
               </div>
               <p className="mt-1.5 text-[11px] text-[#7D7789] dark:text-[#9892A8]">
@@ -669,16 +675,38 @@ export const QuizView: React.FC<QuizViewProps> = ({
           </div>
 
           {/* Navigation footer */}
-          <div className="pt-3 flex items-center justify-between gap-3 border-t border-[#EFECE7] dark:border-[#252130]">
+          <div className="pt-3 flex items-center justify-between gap-2 sm:gap-3 border-t border-[#EFECE7] dark:border-[#252130]">
             <button
               type="button"
               disabled={currentIndex === 0}
               onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E5E0D8] dark:border-[#2E2A3B] text-[13px] font-medium text-[#555061] dark:text-[#B4AEC2] disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-xl border border-[#E5E0D8] dark:border-[#2E2A3B] text-[12.5px] sm:text-[13px] font-medium text-[#555061] dark:text-[#B4AEC2] disabled:opacity-40 shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Previous</span>
             </button>
+
+            {(() => {
+              const activeSaved = isQuestionSaved(savedEntries, activeQuestion);
+              return (
+                <button
+                  type="button"
+                  data-testid="quiz-save-question-btn"
+                  aria-pressed={activeSaved}
+                  onClick={() => onToggleSaveQuestion?.(activeQuestion)}
+                  className={`inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl border text-[12.5px] sm:text-[13px] font-medium transition-colors cursor-pointer shrink-0 ${
+                    activeSaved
+                      ? 'bg-[#F4EFFD] dark:bg-violet-950/60 border-[#7C3AED] dark:border-violet-500 text-[#5B21B6] dark:text-violet-200'
+                      : 'border-[#E5E0D8] dark:border-[#2E2A3B] text-[#555061] dark:text-[#B4AEC2] hover:border-violet-400 dark:hover:border-violet-600'
+                  }`}
+                >
+                  <Bookmark
+                    className={`w-3.5 h-3.5 ${activeSaved ? 'fill-current' : ''}`}
+                  />
+                  <span>{activeSaved ? 'Saved' : 'Save'}</span>
+                </button>
+              );
+            })()}
 
             {currentIndex < quizQuestions.length - 1 ? (
               <button
@@ -688,18 +716,20 @@ export const QuizView: React.FC<QuizViewProps> = ({
                     Math.min(quizQuestions.length - 1, i + 1)
                   )
                 }
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-[13px] font-semibold"
+                className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-[12.5px] sm:text-[13px] font-semibold shrink-0"
               >
-                <span>Next question</span>
+                <span className="sm:hidden">Next</span>
+                <span className="hidden sm:inline">Next question</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => setStage('results')}
-                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-semibold"
+                className="inline-flex items-center gap-1.5 px-3 sm:px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12.5px] sm:text-[13px] font-semibold shrink-0"
               >
-                <span>Finish &amp; view results</span>
+                <span className="sm:hidden">Finish</span>
+                <span className="hidden sm:inline">Finish &amp; view results</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             )}

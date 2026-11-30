@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { DraftQuestion, ParsedStructure, Question } from '../types';
 import { validateQuestion } from '../utils/parser';
+import { useIncrementalWindow } from '../utils/useIncrementalWindow';
 import { QuestionCard } from './QuestionCard';
 
 interface OrganizeModalProps {
@@ -65,6 +66,25 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
     });
   }, [drafts, activeSource, activeTopic]);
 
+  const {
+    visibleCount,
+    hasMore,
+    remainingCount,
+    loadMore,
+    ensureVisible,
+    sentinelRef,
+  } = useIncrementalWindow(
+    visibleDrafts.length,
+    `${activeSource}|${activeTopic}`,
+    40,
+    listContainerRef
+  );
+
+  const renderedDrafts = useMemo(
+    () => visibleDrafts.slice(0, visibleCount),
+    [visibleDrafts, visibleCount]
+  );
+
   const selectedCount = useMemo(
     () => drafts.filter((q) => q.selected && !q.needsAttention).length,
     [drafts]
@@ -88,6 +108,36 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
     );
   };
 
+  const handleToggleExpand = useCallback((id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const handleToggleAnswer = useCallback((id: string) => {
+    setExpandedIds((prev) => {
+      if (prev.has(id)) return prev;
+      return new Set(prev).add(id);
+    });
+    setRevealedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const handleToggleSelect = useCallback((id: string) => {
+    setDrafts((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, selected: !item.selected } : item
+      )
+    );
+  }, []);
+
   const jumpToMisformattedQuestion = (targetIdx: number) => {
     if (attentionQuestions.length === 0) return;
     const safeIdx =
@@ -99,6 +149,11 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
     // Ensure filters don't hide the misformatted question
     setActiveSource('all');
     setActiveTopic('all');
+
+    const fullIdx = drafts.findIndex((q) => q.id === target.id);
+    if (fullIdx !== -1) {
+      ensureVisible(fullIdx);
+    }
 
     // Expand and highlight the target question card
     setExpandedIds((prev) => {
@@ -119,7 +174,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
         if (el) {
           el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
-      }, 40);
+      }, 60);
     });
   };
 
@@ -343,40 +398,17 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
           ref={listContainerRef}
           className="flex-1 overflow-y-auto px-6 py-4 space-y-3 bg-[#FAF9F7] dark:bg-[#111016]"
         >
-          {visibleDrafts.map((q) => (
+          {renderedDrafts.map((q) => (
             <QuestionCard
               key={q.id}
               question={q}
               expanded={expandedIds.has(q.id)}
-              onToggleExpand={() =>
-                setExpandedIds((prev) => {
-                  const next = new Set(prev);
-                  if (next.has(q.id)) next.delete(q.id);
-                  else next.add(q.id);
-                  return next;
-                })
-              }
+              onToggleExpand={handleToggleExpand}
               answerVisible={revealedIds.has(q.id)}
-              onToggleAnswer={() => {
-                setExpandedIds((prev) => new Set(prev).add(q.id));
-                setRevealedIds((prev) => {
-                  const next = new Set(prev);
-                  if (next.has(q.id)) next.delete(q.id);
-                  else next.add(q.id);
-                  return next;
-                });
-              }}
+              onToggleAnswer={handleToggleAnswer}
               selectable={!q.needsAttention}
               selected={q.selected}
-              onToggleSelect={() =>
-                setDrafts((prev) =>
-                  prev.map((item) =>
-                    item.id === q.id
-                      ? { ...item, selected: !item.selected }
-                      : item
-                  )
-                )
-              }
+              onToggleSelect={handleToggleSelect}
               needsAttention={q.needsAttention}
               issues={q.issues}
               highlighted={highlightedId === q.id}
@@ -384,6 +416,18 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
               onSaveEdit={handleUpdateDraft}
             />
           ))}
+
+          {hasMore && (
+            <div ref={sentinelRef} className="pt-2 flex justify-center">
+              <button
+                type="button"
+                onClick={loadMore}
+                className="px-4 py-2 rounded-xl bg-white dark:bg-[#17151E] border border-[#E5E0D8] dark:border-[#2B2738] hover:border-violet-400 text-[13px] font-medium text-[#555061] dark:text-[#C5C0D2] cursor-pointer"
+              >
+                Show more ({remainingCount.toLocaleString()} remaining)
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Modal Footer */}

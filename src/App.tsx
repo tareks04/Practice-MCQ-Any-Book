@@ -1,15 +1,30 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import type {
   ActiveView,
   MistakeEntry,
+  ParsedStructure,
   Question,
   QuizPreset,
   RecentImportEntry,
+  SavedEntry,
   WorkspaceSettings,
 } from './types';
 import { DEFAULT_SETTINGS, compareQuestionsOrder } from './utils/filters';
 import { parseQuestionsText } from './utils/parser';
 import { upsertMistake } from './utils/mistakes';
+import { toggleSavedQuestion } from './utils/saved';
+import {
+  estimateWorkspaceBytes,
+  loadAllWorkspaceValues,
+  persistWorkspaceRaw,
+  persistWorkspaceValue,
+} from './utils/storage';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { ImportView } from './components/ImportView';
@@ -17,6 +32,7 @@ import { OrganizeModal } from './components/OrganizeModal';
 import { LibraryView } from './components/LibraryView';
 import { QuizView } from './components/QuizView';
 import { MistakesView } from './components/MistakesView';
+import { SavedView } from './components/SavedView';
 import { SubjectsView } from './components/SubjectsView';
 import { TopicsView } from './components/TopicsView';
 import { SettingsView } from './components/SettingsView';
@@ -29,6 +45,7 @@ const STORAGE_KEYS = {
   subjects: 'qurio.subjects.v1',
   recents: 'qurio.recents.v1',
   mistakes: 'qurio.mistakes.v1',
+  saved: 'qurio.saved.v1',
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -77,12 +94,20 @@ export default function App() {
     readStorage<MistakeEntry[]>(STORAGE_KEYS.mistakes, [])
   );
 
+  const [saved, setSaved] = useState<SavedEntry[]>(() =>
+    readStorage<SavedEntry[]>(STORAGE_KEYS.saved, [])
+  );
+
   const [settings, setSettings] = useState<WorkspaceSettings>(() => ({
     ...DEFAULT_SETTINGS,
     ...readStorage<Partial<WorkspaceSettings>>(STORAGE_KEYS.settings, {}),
   }));
 
+  const [storageReady, setStorageReady] = useState(false);
+
   const [showOrganizeModal, setShowOrganizeModal] = useState(false);
+  const [modalParsedSnapshot, setModalParsedSnapshot] =
+    useState<ParsedStructure | null>(null);
   const [showSearchModal, setShowSearchModal] = useState(false);
 
   const [libraryPreset, setLibraryPreset] = useState<{
@@ -103,66 +128,157 @@ export default function App() {
     }
   }, [settings.theme]);
 
-  // Persist to localStorage
+  // Hydrate up to 100 MB workspace data from IndexedDB on mount without blocking UI
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.draft, rawText);
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [rawText]);
+    let active = true;
+    (async () => {
+      const idbValues = await loadAllWorkspaceValues(Object.values(STORAGE_KEYS));
+      if (!active) return;
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.library, JSON.stringify(library));
-    } catch {
-      // ignore
-    }
-  }, [library]);
+      const decodeValue = <T,>(val: unknown): T | null => {
+        if (val === undefined || val === null) return null;
+        if (typeof val === 'string') {
+          try {
+            return JSON.parse(val) as T;
+          } catch {
+            return null;
+          }
+        }
+        return val as T;
+      };
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        STORAGE_KEYS.settings,
-        JSON.stringify(settings)
+      const idbDraft = idbValues[STORAGE_KEYS.draft];
+      if (typeof idbDraft === 'string') {
+        setRawText(idbDraft);
+      } else {
+        const localDraft = window.localStorage.getItem(STORAGE_KEYS.draft);
+        if (localDraft) void persistWorkspaceRaw(STORAGE_KEYS.draft, localDraft);
+      }
+
+      const idbLibrary = decodeValue<Question[]>(idbValues[STORAGE_KEYS.library]);
+      if (Array.isArray(idbLibrary)) {
+        setLibrary(idbLibrary);
+      } else {
+        const localLib = readStorage<Question[]>(STORAGE_KEYS.library, []);
+        if (localLib.length > 0) {
+          void persistWorkspaceValue(STORAGE_KEYS.library, localLib);
+        }
+      }
+
+      const idbSubjects = decodeValue<string[]>(idbValues[STORAGE_KEYS.subjects]);
+      if (Array.isArray(idbSubjects)) {
+        setCustomSubjects(idbSubjects);
+      } else {
+        const localSubj = readStorage<string[]>(STORAGE_KEYS.subjects, []);
+        if (localSubj.length > 0) {
+          void persistWorkspaceValue(STORAGE_KEYS.subjects, localSubj);
+        }
+      }
+
+      const idbRecents = decodeValue<RecentImportEntry[]>(
+        idbValues[STORAGE_KEYS.recents]
       );
-    } catch {
-      // ignore
-    }
-  }, [settings]);
+      if (Array.isArray(idbRecents)) {
+        setRecentImports(idbRecents);
+      } else {
+        const localRec = readStorage<RecentImportEntry[]>(STORAGE_KEYS.recents, []);
+        if (localRec.length > 0) {
+          void persistWorkspaceValue(STORAGE_KEYS.recents, localRec);
+        }
+      }
+
+      const idbMistakes = decodeValue<MistakeEntry[]>(
+        idbValues[STORAGE_KEYS.mistakes]
+      );
+      if (Array.isArray(idbMistakes)) {
+        setMistakes(idbMistakes);
+      } else {
+        const localMis = readStorage<MistakeEntry[]>(STORAGE_KEYS.mistakes, []);
+        if (localMis.length > 0) {
+          void persistWorkspaceValue(STORAGE_KEYS.mistakes, localMis);
+        }
+      }
+
+      const idbSaved = decodeValue<SavedEntry[]>(idbValues[STORAGE_KEYS.saved]);
+      if (Array.isArray(idbSaved)) {
+        setSaved(idbSaved);
+      } else {
+        const localSav = readStorage<SavedEntry[]>(STORAGE_KEYS.saved, []);
+        if (localSav.length > 0) {
+          void persistWorkspaceValue(STORAGE_KEYS.saved, localSav);
+        }
+      }
+
+      const idbSettings = decodeValue<Partial<WorkspaceSettings>>(
+        idbValues[STORAGE_KEYS.settings]
+      );
+      if (idbSettings && typeof idbSettings === 'object') {
+        setSettings((prev) => ({ ...prev, ...idbSettings }));
+      } else {
+        const localSet = readStorage<Partial<WorkspaceSettings>>(
+          STORAGE_KEYS.settings,
+          {}
+        );
+        void persistWorkspaceValue(STORAGE_KEYS.settings, {
+          ...DEFAULT_SETTINGS,
+          ...localSet,
+        });
+      }
+
+      setStorageReady(true);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Debounced persistence to 100 MB IndexedDB + lightweight localStorage mirror
+  useEffect(() => {
+    if (!storageReady) return;
+    const t = window.setTimeout(() => {
+      void persistWorkspaceRaw(STORAGE_KEYS.draft, rawText);
+    }, 350);
+    return () => window.clearTimeout(t);
+  }, [rawText, storageReady]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        STORAGE_KEYS.subjects,
-        JSON.stringify(customSubjects)
-      );
-    } catch {
-      // ignore
-    }
-  }, [customSubjects]);
+    if (!storageReady) return;
+    const t = window.setTimeout(() => {
+      void persistWorkspaceValue(STORAGE_KEYS.library, library);
+    }, 120);
+    return () => window.clearTimeout(t);
+  }, [library, storageReady]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        STORAGE_KEYS.recents,
-        JSON.stringify(recentImports)
-      );
-    } catch {
-      // ignore
-    }
-  }, [recentImports]);
+    if (!storageReady) return;
+    void persistWorkspaceValue(STORAGE_KEYS.settings, settings);
+  }, [settings, storageReady]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        STORAGE_KEYS.mistakes,
-        JSON.stringify(mistakes)
-      );
-    } catch {
-      // ignore
-    }
-  }, [mistakes]);
+    if (!storageReady) return;
+    void persistWorkspaceValue(STORAGE_KEYS.subjects, customSubjects);
+  }, [customSubjects, storageReady]);
+
+  useEffect(() => {
+    if (!storageReady) return;
+    void persistWorkspaceValue(STORAGE_KEYS.recents, recentImports);
+  }, [recentImports, storageReady]);
+
+  useEffect(() => {
+    if (!storageReady) return;
+    const t = window.setTimeout(() => {
+      void persistWorkspaceValue(STORAGE_KEYS.mistakes, mistakes);
+    }, 120);
+    return () => window.clearTimeout(t);
+  }, [mistakes, storageReady]);
+
+  useEffect(() => {
+    if (!storageReady) return;
+    const t = window.setTimeout(() => {
+      void persistWorkspaceValue(STORAGE_KEYS.saved, saved);
+    }, 120);
+    return () => window.clearTimeout(t);
+  }, [saved, storageReady]);
 
   // Global Ctrl+K / Cmd+K search shortcut
   useEffect(() => {
@@ -176,19 +292,40 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  // Defer parsing so typing or pasting large MCQ blocks stays responsive
+  const deferredRawText = useDeferredValue(rawText);
+  const deferredOverrides = useDeferredValue(overrides);
+
   const parsed = useMemo(
-    () => parseQuestionsText(rawText, overrides),
-    [rawText, overrides]
+    () => parseQuestionsText(deferredRawText, deferredOverrides),
+    [deferredRawText, deferredOverrides]
   );
 
-  const storageBytes = useMemo(() => {
-    const combined =
-      rawText.length +
-      JSON.stringify(library).length +
-      JSON.stringify(mistakes).length +
-      JSON.stringify(settings).length;
-    return combined;
-  }, [rawText, library, mistakes, settings]);
+  const sampleQuestionBytes = useMemo(() => {
+    const sample = library[0] ?? mistakes[0]?.question ?? saved[0]?.question;
+    if (!sample) return undefined;
+    return JSON.stringify(sample).length + 2;
+  }, [library, mistakes, saved]);
+
+  const storageBytes = useMemo(
+    () =>
+      estimateWorkspaceBytes({
+        rawTextLength: rawText.length,
+        libraryCount: library.length,
+        mistakesCount: mistakes.length,
+        savedCount: saved.length,
+        settingsObj: settings,
+        sampleQuestionBytes,
+      }),
+    [
+      rawText.length,
+      library.length,
+      mistakes.length,
+      saved.length,
+      settings,
+      sampleQuestionBytes,
+    ]
+  );
 
   const subjectBadges = useMemo(() => {
     const counts = new Map<string, number>();
@@ -275,9 +412,19 @@ export default function App() {
       chapterNumber: '',
       chapterTitle: '',
     });
+    setModalParsedSnapshot(null);
     setShowOrganizeModal(false);
     setActiveView('library');
   };
+
+  const handleOpenOrganize = useCallback(() => {
+    if (deferredRawText !== rawText || deferredOverrides !== overrides) {
+      setModalParsedSnapshot(parseQuestionsText(rawText, overrides));
+    } else {
+      setModalParsedSnapshot(parsed);
+    }
+    setShowOrganizeModal(true);
+  }, [deferredRawText, deferredOverrides, rawText, overrides, parsed]);
 
   const handleUpdateQuestion = (updated: Question) => {
     setLibrary((prev) =>
@@ -311,6 +458,18 @@ export default function App() {
     setMistakes((prev) => prev.filter((m) => m.mistakeFileKey !== fileKey));
   }, []);
 
+  const handleToggleSaveQuestion = useCallback((question: Question) => {
+    setSaved((prev) => toggleSavedQuestion(prev, question));
+  }, []);
+
+  const handleRemoveSaved = useCallback((savedId: string) => {
+    setSaved((prev) => prev.filter((s) => s.id !== savedId));
+  }, []);
+
+  const handleClearAllSaved = useCallback(() => {
+    setSaved([]);
+  }, []);
+
   const handleExportBackup = () => {
     const payload = {
       version: 1,
@@ -320,6 +479,7 @@ export default function App() {
       customSubjects,
       recentImports,
       mistakes,
+      saved,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json',
@@ -351,6 +511,9 @@ export default function App() {
         if (Array.isArray(data.mistakes)) {
           setMistakes(data.mistakes);
         }
+        if (Array.isArray(data.saved)) {
+          setSaved(data.saved);
+        }
         if (data.settings && typeof data.settings === 'object') {
           setSettings((prev) => ({ ...prev, ...data.settings }));
         }
@@ -366,6 +529,7 @@ export default function App() {
     setCustomSubjects([]);
     setRecentImports([]);
     setMistakes([]);
+    setSaved([]);
   };
 
   const resetLibraryPreset = useCallback(() => {
@@ -384,6 +548,7 @@ export default function App() {
         workspaceName={settings.workspaceName}
         libraryCount={library.length}
         mistakesCount={mistakes.length}
+        savedCount={saved.length}
         subjects={subjectBadges}
         recentImports={recentImports}
         storageBytes={storageBytes}
@@ -419,7 +584,7 @@ export default function App() {
               parsed={parsed}
               overrides={overrides}
               onChangeOverrides={setOverrides}
-              onOpenOrganize={() => setShowOrganizeModal(true)}
+              onOpenOrganize={handleOpenOrganize}
             />
           )}
 
@@ -448,6 +613,8 @@ export default function App() {
               onClearPreset={clearQuizPreset}
               onGoToImport={() => setActiveView('import')}
               onRecordMistake={handleRecordMistake}
+              savedEntries={saved}
+              onToggleSaveQuestion={handleToggleSaveQuestion}
             />
           )}
 
@@ -461,6 +628,20 @@ export default function App() {
               }}
               onRemoveMistake={handleRemoveMistake}
               onClearMistakeFile={handleClearMistakeFile}
+              onGoToQuiz={() => setActiveView('quiz')}
+            />
+          )}
+
+          {activeView === 'saved' && (
+            <SavedView
+              saved={saved}
+              showAnswersByDefault={settings.showAnswersByDefault}
+              onStartSavedQuiz={(preset) => {
+                setQuizPreset(preset);
+                setActiveView('quiz');
+              }}
+              onRemoveSaved={handleRemoveSaved}
+              onClearAllSaved={handleClearAllSaved}
               onGoToQuiz={() => setActiveView('quiz')}
             />
           )}
@@ -520,8 +701,11 @@ export default function App() {
 
       {showOrganizeModal && (
         <OrganizeModal
-          parsed={parsed}
-          onClose={() => setShowOrganizeModal(false)}
+          parsed={modalParsedSnapshot ?? parsed}
+          onClose={() => {
+            setShowOrganizeModal(false);
+            setModalParsedSnapshot(null);
+          }}
           onSaveToLibrary={handleSaveToLibrary}
         />
       )}

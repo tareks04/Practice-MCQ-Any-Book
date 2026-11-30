@@ -495,6 +495,7 @@ export function parseQuestionsJson(
   const topicCounts = new Map<string, ParsedTopicSummary>();
   const sourceCounts = new Map<string, number>();
   const questions: DraftQuestion[] = [];
+  const baseTimestamp = Date.now();
 
   for (let index = 0; index < rawItems.length; index++) {
     const entry = rawItems[index];
@@ -577,7 +578,7 @@ export function parseQuestionsJson(
       topicNumber,
       topicTitle,
       createdAt:
-        typeof item.createdAt === 'number' ? item.createdAt : Date.now() + index,
+        typeof item.createdAt === 'number' ? item.createdAt : baseTimestamp + index,
       issues: validation.issues,
       needsAttention: validation.needsAttention,
       selected: !validation.needsAttention,
@@ -715,6 +716,7 @@ export function parseQuestionsText(
     topicCounts.set(k, { ...v, count: 0 });
   }
 
+  const baseTimestamp = Date.now();
   const questions: DraftQuestion[] = blocks.map((block, index) => {
     const { bodyWithoutAnswer, correctKey, answerNote } = extractAnswerFromLines(
       block.lines
@@ -758,7 +760,7 @@ export function parseQuestionsText(
       chapterKey,
       topicNumber: block.topicNumber,
       topicTitle: block.topicTitle,
-      createdAt: Date.now() + index,
+      createdAt: baseTimestamp + index,
       issues: validation.issues,
       needsAttention: validation.needsAttention,
       selected: !validation.needsAttention,

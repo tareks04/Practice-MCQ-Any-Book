@@ -17,21 +17,21 @@ import { validateQuestion } from '../utils/parser';
 interface QuestionCardProps {
   question: Question;
   expanded: boolean;
-  onToggleExpand: () => void;
+  onToggleExpand: (id: string) => void;
   answerVisible: boolean;
-  onToggleAnswer: () => void;
+  onToggleAnswer: (id: string) => void;
   selectable?: boolean;
   selected?: boolean;
-  onToggleSelect?: () => void;
+  onToggleSelect?: (id: string) => void;
   needsAttention?: boolean;
   issues?: string[];
   highlighted?: boolean;
   forceEditing?: boolean;
   onSaveEdit: (updated: Question) => void;
-  onDelete?: () => void;
+  onDelete?: (id: string) => void;
 }
 
-export const QuestionCard: React.FC<QuestionCardProps> = ({
+export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
   question,
   expanded,
   onToggleExpand,
@@ -141,7 +141,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
           <input
             type="checkbox"
             checked={selected}
-            onChange={onToggleSelect}
+            onChange={() => onToggleSelect?.(question.id)}
             aria-label={`Select question ${question.numberLabel}`}
             className="mt-1 w-4 h-4 rounded border-[#D4CFC7] dark:border-[#3A3548] text-[#7C3AED] focus:ring-violet-500 cursor-pointer shrink-0"
           />
@@ -187,7 +187,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
           <div className="flex items-start justify-between gap-3">
             <button
               type="button"
-              onClick={onToggleExpand}
+              onClick={() => onToggleExpand(question.id)}
               className="text-left flex-1 text-[15px] leading-relaxed font-medium text-[#1E1B24] dark:text-[#F4F2F7] hover:text-[#5B21B6] dark:hover:text-violet-300 transition-colors"
               aria-expanded={expanded}
             >
@@ -202,7 +202,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
               {!editing && (
                 <button
                   type="button"
-                  onClick={onToggleAnswer}
+                  onClick={() => onToggleAnswer(question.id)}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-medium text-[#6E6A78] dark:text-[#A49EB4] hover:text-[#5B21B6] dark:hover:text-violet-300 hover:bg-[#F5F2EC] dark:hover:bg-[#23202E] transition-colors whitespace-nowrap"
                   aria-label={
                     answerVisible
@@ -226,7 +226,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
 
               <button
                 type="button"
-                onClick={onToggleExpand}
+                onClick={() => onToggleExpand(question.id)}
                 aria-label={
                   expanded
                     ? `Collapse question ${question.numberLabel}`
@@ -450,7 +450,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
                 {onDelete && (
                   <button
                     type="button"
-                    onClick={onDelete}
+                    onClick={() => onDelete(question.id)}
                     aria-label={`Delete question ${question.numberLabel}`}
                     className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[12.5px] text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
                   >
@@ -464,4 +464,5 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
       )}
     </div>
   );
-};
+});
+

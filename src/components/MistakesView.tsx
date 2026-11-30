@@ -13,6 +13,7 @@ import type { MistakeEntry, Question, QuizPreset } from '../types';
 import { formatQuestionsAsText } from '../utils/parser';
 import { groupMistakeFiles } from '../utils/mistakes';
 import { compareChapters } from '../utils/filters';
+import { useIncrementalWindow } from '../utils/useIncrementalWindow';
 
 interface MistakesViewProps {
   mistakes: MistakeEntry[];
@@ -88,6 +89,18 @@ export const MistakesView: React.FC<MistakesViewProps> = ({
   const visibleQuestions: Question[] = useMemo(
     () => visibleFiles.flatMap((g) => g.items.map((item) => item.question)),
     [visibleFiles]
+  );
+
+  const { visibleCount, hasMore, remainingCount, loadMore, sentinelRef } =
+    useIncrementalWindow(
+      visibleFiles.length,
+      `${selectedSubject}|${selectedChapterKey}`,
+      25
+    );
+
+  const renderedFiles = useMemo(
+    () => visibleFiles.slice(0, visibleCount),
+    [visibleFiles, visibleCount]
   );
 
   const allVisibleRevealed =
@@ -270,7 +283,7 @@ export const MistakesView: React.FC<MistakesViewProps> = ({
 
           {/* Mistake Files */}
           <div className="space-y-5">
-            {visibleFiles.map((group) => {
+            {renderedFiles.map((group) => {
               const groupQuestions = group.items.map((item) => item.question);
               return (
                 <section
@@ -470,6 +483,18 @@ export const MistakesView: React.FC<MistakesViewProps> = ({
                 </section>
               );
             })}
+
+            {hasMore && (
+              <div ref={sentinelRef} className="pt-2 flex justify-center">
+                <button
+                  type="button"
+                  onClick={loadMore}
+                  className="px-4 py-2 rounded-xl bg-white dark:bg-[#17151E] border border-[#E5E0D8] dark:border-[#2B2738] hover:border-violet-400 text-[13px] font-medium text-[#555061] dark:text-[#C5C0D2] cursor-pointer"
+                >
+                  Show more ({remainingCount.toLocaleString()} mistake files remaining)
+                </button>
+              </div>
+            )}
           </div>
         </>
       )}

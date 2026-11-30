@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   CheckSquare,
   Download,
@@ -17,6 +17,7 @@ import {
   getAvailableTopicsForFilter,
 } from '../utils/filters';
 import { formatQuestionsAsText } from '../utils/parser';
+import { useIncrementalWindow } from '../utils/useIncrementalWindow';
 import { QuestionCard } from './QuestionCard';
 
 interface LibraryViewProps {
@@ -125,10 +126,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     ]
   );
 
+  const deferredQuery = useDeferredValue(query);
+
   const filteredQuestions = useMemo(
     () =>
       filterLibraryQuestions(questions, {
-        query,
+        query: deferredQuery,
         subject: selectedSubject,
         paper: selectedPaper,
         chapterKey: selectedChapterKey,
@@ -137,7 +140,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       }),
     [
       questions,
-      query,
+      deferredQuery,
       selectedSubject,
       selectedPaper,
       selectedChapterKey,
@@ -145,6 +148,37 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       selectedSource,
     ]
   );
+
+  const filterResetKey = `${deferredQuery}|${selectedSubject}|${selectedPaper}|${selectedChapterKey}|${selectedTopic}|${selectedSource}`;
+  const { visibleCount, hasMore, remainingCount, loadMore, sentinelRef } =
+    useIncrementalWindow(filteredQuestions.length, filterResetKey, 40);
+
+  const visibleQuestions = useMemo(
+    () => filteredQuestions.slice(0, visibleCount),
+    [filteredQuestions, visibleCount]
+  );
+
+  const handleToggleExpand = useCallback((id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const handleToggleAnswer = useCallback((id: string) => {
+    setExpandedIds((prev) => {
+      if (prev.has(id)) return prev;
+      return new Set(prev).add(id);
+    });
+    setRevealedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
 
   const handleSubjectChange = (val: string) => {
     setSelectedSubject(val);
@@ -481,33 +515,33 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             </div>
           ) : (
             <div className="space-y-3">
-              {filteredQuestions.map((q) => (
+              {visibleQuestions.map((q) => (
                 <QuestionCard
                   key={q.id}
                   question={q}
                   expanded={expandedIds.has(q.id)}
-                  onToggleExpand={() =>
-                    setExpandedIds((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(q.id)) next.delete(q.id);
-                      else next.add(q.id);
-                      return next;
-                    })
-                  }
+                  onToggleExpand={handleToggleExpand}
                   answerVisible={revealedIds.has(q.id)}
-                  onToggleAnswer={() => {
-                    setExpandedIds((prev) => new Set(prev).add(q.id));
-                    setRevealedIds((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(q.id)) next.delete(q.id);
-                      else next.add(q.id);
-                      return next;
-                    });
-                  }}
+                  onToggleAnswer={handleToggleAnswer}
                   onSaveEdit={onUpdateQuestion}
-                  onDelete={() => onDeleteQuestion(q.id)}
+                  onDelete={onDeleteQuestion}
                 />
               ))}
+
+              {hasMore && (
+                <div
+                  ref={sentinelRef}
+                  className="pt-2 flex flex-col items-center gap-2"
+                >
+                  <button
+                    type="button"
+                    onClick={loadMore}
+                    className="px-4 py-2 rounded-xl bg-white dark:bg-[#17151E] border border-[#E5E0D8] dark:border-[#2B2738] hover:border-violet-400 text-[13px] font-medium text-[#555061] dark:text-[#C5C0D2] transition-colors cursor-pointer"
+                  >
+                    Show more ({remainingCount.toLocaleString()} remaining)
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </>
