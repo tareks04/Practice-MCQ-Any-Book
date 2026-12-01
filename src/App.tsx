@@ -13,10 +13,11 @@ import type {
   QuizPreset,
   RecentImportEntry,
   SavedEntry,
+  UploadedSourceFile,
   WorkspaceSettings,
 } from './types';
 import { DEFAULT_SETTINGS, compareQuestionsOrder } from './utils/filters';
-import { parseQuestionsText } from './utils/parser';
+import { parseMultipleFiles, parseQuestionsText } from './utils/parser';
 import { upsertMistake } from './utils/mistakes';
 import { toggleSavedQuestion } from './utils/saved';
 import {
@@ -70,6 +71,11 @@ export default function App() {
       return '';
     }
   });
+
+  const [uploadedFiles, setUploadedFiles] = useState<UploadedSourceFile[]>([]);
+  const [singleFileName, setSingleFileName] = useState<string | undefined>(
+    undefined
+  );
 
   const [overrides, setOverrides] = useState({
     subject: '',
@@ -292,13 +298,25 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Defer parsing so typing or pasting large MCQ blocks stays responsive
+  // Defer parsing so typing, pasting, or batch-uploading large MCQ blocks stays responsive
   const deferredRawText = useDeferredValue(rawText);
+  const deferredUploadedFiles = useDeferredValue(uploadedFiles);
   const deferredOverrides = useDeferredValue(overrides);
 
+  const multiFileParseResult = useMemo(
+    () =>
+      deferredUploadedFiles.length > 0
+        ? parseMultipleFiles(deferredUploadedFiles, deferredOverrides)
+        : null,
+    [deferredUploadedFiles, deferredOverrides]
+  );
+
   const parsed = useMemo(
-    () => parseQuestionsText(deferredRawText, deferredOverrides),
-    [deferredRawText, deferredOverrides]
+    () =>
+      multiFileParseResult
+        ? multiFileParseResult.structure
+        : parseQuestionsText(deferredRawText, deferredOverrides, singleFileName),
+    [multiFileParseResult, deferredRawText, deferredOverrides, singleFileName]
   );
 
   const sampleQuestionBytes = useMemo(() => {
@@ -307,10 +325,15 @@ export default function App() {
     return JSON.stringify(sample).length + 2;
   }, [library, mistakes, saved]);
 
+  const uploadedBatchLength = useMemo(
+    () => uploadedFiles.reduce((sum, f) => sum + f.content.length, 0),
+    [uploadedFiles]
+  );
+
   const storageBytes = useMemo(
     () =>
       estimateWorkspaceBytes({
-        rawTextLength: rawText.length,
+        rawTextLength: rawText.length + uploadedBatchLength,
         libraryCount: library.length,
         mistakesCount: mistakes.length,
         savedCount: saved.length,
@@ -319,6 +342,7 @@ export default function App() {
       }),
     [
       rawText.length,
+      uploadedBatchLength,
       library.length,
       mistakes.length,
       saved.length,
@@ -406,6 +430,8 @@ export default function App() {
     }
 
     setRawText('');
+    setUploadedFiles([]);
+    setSingleFileName(undefined);
     setOverrides({
       subject: '',
       paper: '',
@@ -418,13 +444,37 @@ export default function App() {
   };
 
   const handleOpenOrganize = useCallback(() => {
-    if (deferredRawText !== rawText || deferredOverrides !== overrides) {
-      setModalParsedSnapshot(parseQuestionsText(rawText, overrides));
+    if (uploadedFiles.length > 0) {
+      if (
+        deferredUploadedFiles !== uploadedFiles ||
+        deferredOverrides !== overrides ||
+        !multiFileParseResult
+      ) {
+        setModalParsedSnapshot(
+          parseMultipleFiles(uploadedFiles, overrides).structure
+        );
+      } else {
+        setModalParsedSnapshot(multiFileParseResult.structure);
+      }
+    } else if (deferredRawText !== rawText || deferredOverrides !== overrides) {
+      setModalParsedSnapshot(
+        parseQuestionsText(rawText, overrides, singleFileName)
+      );
     } else {
       setModalParsedSnapshot(parsed);
     }
     setShowOrganizeModal(true);
-  }, [deferredRawText, deferredOverrides, rawText, overrides, parsed]);
+  }, [
+    uploadedFiles,
+    deferredUploadedFiles,
+    multiFileParseResult,
+    deferredRawText,
+    deferredOverrides,
+    rawText,
+    overrides,
+    singleFileName,
+    parsed,
+  ]);
 
   const handleUpdateQuestion = (updated: Question) => {
     setLibrary((prev) =>
@@ -581,6 +631,11 @@ export default function App() {
             <ImportView
               rawText={rawText}
               onChangeText={setRawText}
+              singleFileName={singleFileName}
+              onChangeSingleFileName={setSingleFileName}
+              uploadedFiles={uploadedFiles}
+              uploadedFileResults={multiFileParseResult?.files ?? []}
+              onChangeUploadedFiles={setUploadedFiles}
               parsed={parsed}
               overrides={overrides}
               onChangeOverrides={setOverrides}

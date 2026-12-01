@@ -26,6 +26,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
 }) => {
   const [drafts, setDrafts] = useState<DraftQuestion[]>(parsed.questions);
   const [activeSource, setActiveSource] = useState<string>('all');
+  const [activeChapter, setActiveChapter] = useState<string>('all');
   const [activeTopic, setActiveTopic] = useState<string>('all');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   // By default, ALL answers are hidden until user clicks Show answer
@@ -48,23 +49,48 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
     return Array.from(map.entries());
   }, [drafts]);
 
-  const topics = useMemo(() => {
-    const map = new Map<string, { number: string; title: string }>();
+  const chapters = useMemo(() => {
+    const map = new Map<
+      string,
+      { key: string; subject: string; paper: string; chapterNumber: string; chapterTitle: string; count: number }
+    >();
     for (const q of drafts) {
-      if (!map.has(q.topicTitle)) {
-        map.set(q.topicTitle, { number: q.topicNumber, title: q.topicTitle });
+      const existing = map.get(q.chapterKey);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        map.set(q.chapterKey, {
+          key: q.chapterKey,
+          subject: q.subject,
+          paper: q.paper,
+          chapterNumber: q.chapterNumber,
+          chapterTitle: q.chapterTitle,
+          count: 1,
+        });
       }
     }
     return Array.from(map.values());
   }, [drafts]);
 
+  const topics = useMemo(() => {
+    const map = new Map<string, { number: string; title: string }>();
+    for (const q of drafts) {
+      if (activeChapter !== 'all' && q.chapterKey !== activeChapter) continue;
+      if (!map.has(q.topicTitle)) {
+        map.set(q.topicTitle, { number: q.topicNumber, title: q.topicTitle });
+      }
+    }
+    return Array.from(map.values());
+  }, [drafts, activeChapter]);
+
   const visibleDrafts = useMemo(() => {
     return drafts.filter((q) => {
       if (activeSource !== 'all' && q.source !== activeSource) return false;
+      if (activeChapter !== 'all' && q.chapterKey !== activeChapter) return false;
       if (activeTopic !== 'all' && q.topicTitle !== activeTopic) return false;
       return true;
     });
-  }, [drafts, activeSource, activeTopic]);
+  }, [drafts, activeSource, activeChapter, activeTopic]);
 
   const {
     visibleCount,
@@ -75,7 +101,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
     sentinelRef,
   } = useIncrementalWindow(
     visibleDrafts.length,
-    `${activeSource}|${activeTopic}`,
+    `${activeSource}|${activeChapter}|${activeTopic}`,
     40,
     listContainerRef
   );
@@ -148,6 +174,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
 
     // Ensure filters don't hide the misformatted question
     setActiveSource('all');
+    setActiveChapter('all');
     setActiveTopic('all');
 
     const fullIdx = drafts.findIndex((q) => q.id === target.id);
@@ -230,7 +257,11 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
                 A place for every question.
               </h2>
               <p className="text-[13.5px] text-[#6E6A78] dark:text-[#9892A8] mt-0.5 tabular-nums">
-                {drafts.length} questions, all sorted. One last look before they find their home.
+                {drafts.length} questions
+                {chapters.length > 1
+                  ? ` across ${chapters.length} chapters`
+                  : ''}
+                , all sorted. One last look before they find their home.
               </p>
             </div>
             <button
@@ -364,19 +395,42 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
               ))}
             </div>
 
-            <select
-              aria-label="Filter by topic"
-              value={activeTopic}
-              onChange={(e) => setActiveTopic(e.target.value)}
-              className="px-3 py-1.5 rounded-xl bg-[#FAF9F7] dark:bg-[#121017] border border-[#E5E0D8] dark:border-[#2E2A3B] text-[12.5px] text-[#3E3A47] dark:text-[#E2DFF0] max-w-[230px]"
-            >
-              <option value="all">All topics</option>
-              {topics.map((t) => (
-                <option key={t.title} value={t.title}>
-                  {t.number}. {t.title}
-                </option>
-              ))}
-            </select>
+            <div className="flex flex-wrap items-center gap-2">
+              {chapters.length > 1 && (
+                <select
+                  aria-label="Filter by chapter"
+                  value={activeChapter}
+                  onChange={(e) => {
+                    setActiveChapter(e.target.value);
+                    setActiveTopic('all');
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-[#FAF9F7] dark:bg-[#121017] border border-[#E5E0D8] dark:border-[#2E2A3B] text-[12.5px] text-[#3E3A47] dark:text-[#E2DFF0] max-w-[230px]"
+                >
+                  <option value="all">
+                    All chapters ({chapters.length})
+                  </option>
+                  {chapters.map((ch) => (
+                    <option key={ch.key} value={ch.key}>
+                      {ch.subject} · Ch {ch.chapterNumber}: {ch.chapterTitle} ({ch.count})
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <select
+                aria-label="Filter by topic"
+                value={activeTopic}
+                onChange={(e) => setActiveTopic(e.target.value)}
+                className="px-3 py-1.5 rounded-xl bg-[#FAF9F7] dark:bg-[#121017] border border-[#E5E0D8] dark:border-[#2E2A3B] text-[12.5px] text-[#3E3A47] dark:text-[#E2DFF0] max-w-[230px]"
+              >
+                <option value="all">All topics</option>
+                {topics.map((t) => (
+                  <option key={t.title} value={t.title}>
+                    {t.number}. {t.title}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div className="mt-3 flex items-center justify-between text-[12.5px] text-[#6E6A78] dark:text-[#9892A8]">
@@ -414,6 +468,7 @@ export const OrganizeModal: React.FC<OrganizeModalProps> = ({
               highlighted={highlightedId === q.id}
               forceEditing={forceEditId === q.id}
               onSaveEdit={handleUpdateDraft}
+              showChapterContext={chapters.length > 1}
             />
           ))}
 

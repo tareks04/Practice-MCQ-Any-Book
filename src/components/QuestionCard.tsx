@@ -29,6 +29,7 @@ interface QuestionCardProps {
   forceEditing?: boolean;
   onSaveEdit: (updated: Question) => void;
   onDelete?: (id: string) => void;
+  showChapterContext?: boolean;
 }
 
 export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
@@ -46,6 +47,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
   forceEditing = false,
   onSaveEdit,
   onDelete,
+  showChapterContext = false,
 }) => {
   const [editing, setEditing] = useState(forceEditing);
   const [draftText, setDraftText] = useState(question.text);
@@ -158,6 +160,14 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
               <span className="font-medium text-[#6D28D9] dark:text-violet-300">
                 {question.source}
               </span>
+              {showChapterContext && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-[#4B4657] dark:text-[#C5C0D2] font-medium">
+                    {question.subject} ({question.paper}) · Ch {question.chapterNumber}
+                  </span>
+                </>
+              )}
               <span aria-hidden="true">·</span>
               <span className="truncate max-w-[260px]">
                 Topic {question.topicNumber}: {question.topicTitle}

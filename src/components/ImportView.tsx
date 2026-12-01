@@ -14,12 +14,21 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { ParsedStructure } from '../types';
-import { parseQuestionsJson, SAMPLE_PHYSICS_TEXT } from '../utils/parser';
+import type { ParsedStructure, UploadedSourceFile } from '../types';
+import {
+  type MultiFileParseItem,
+  parseQuestionsJson,
+  SAMPLE_PHYSICS_TEXT,
+} from '../utils/parser';
 
 interface ImportViewProps {
   rawText: string;
   onChangeText: (text: string) => void;
+  singleFileName?: string;
+  onChangeSingleFileName: (name: string | undefined) => void;
+  uploadedFiles: UploadedSourceFile[];
+  uploadedFileResults: MultiFileParseItem[];
+  onChangeUploadedFiles: (files: UploadedSourceFile[]) => void;
   parsed: ParsedStructure;
   overrides: {
     subject: string;
@@ -39,6 +48,11 @@ interface ImportViewProps {
 export const ImportView: React.FC<ImportViewProps> = ({
   rawText,
   onChangeText,
+  singleFileName,
+  onChangeSingleFileName,
+  uploadedFiles,
+  uploadedFileResults,
+  onChangeUploadedFiles,
   parsed,
   overrides,
   onChangeOverrides,
@@ -56,45 +70,146 @@ export const ImportView: React.FC<ImportViewProps> = ({
 
   const LARGE_TEXT_THRESHOLD = 120_000;
   const isLargePayload = rawText.length > LARGE_TEXT_THRESHOLD && !forceShowLargeRaw;
+  const isBatchMode = uploadedFiles.length > 0;
+  const uploadedTotalChars = uploadedFiles.reduce(
+    (sum, f) => sum + f.content.length,
+    0
+  );
 
-  const handleFileUpload = async (file: File | undefined) => {
-    if (!file) return;
+  const handleFilesUpload = async (
+    fileList: FileList | File[] | null | undefined,
+    appendToBatch = false
+  ) => {
+    if (!fileList) return;
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+
     setUploadError(null);
-    try {
-      const content = await file.text();
-      const trimmed = content.trim();
-      const looksLikeJson =
-        file.name.toLowerCase().endsWith('.json') ||
-        file.type === 'application/json' ||
-        trimmed.startsWith('{') ||
-        trimmed.startsWith('[');
 
-      if (looksLikeJson) {
-        const result = parseQuestionsJson(trimmed);
-        if (!result.ok) {
-          setUploadError(
-            result.error ||
-              'Could not read MCQs from that JSON file. Please check the format.'
-          );
+    try {
+      // Single-file fast path when no batch is active and not explicitly appending
+      if (files.length === 1 && !appendToBatch && uploadedFiles.length === 0) {
+        const file = files[0];
+        const content = await file.text();
+        const trimmed = content.trim();
+        const looksLikeJson =
+          file.name.toLowerCase().endsWith('.json') ||
+          file.type === 'application/json' ||
+          trimmed.startsWith('{') ||
+          trimmed.startsWith('[');
+
+        if (looksLikeJson) {
+          const result = parseQuestionsJson(trimmed, undefined, file.name);
+          if (!result.ok) {
+            setUploadError(
+              result.error ||
+                'Could not read MCQs from that JSON file. Please check the format.'
+            );
+            return;
+          }
+        } else if (!trimmed) {
+          setUploadError('The selected file is empty.');
           return;
         }
-      } else if (!trimmed) {
-        setUploadError('The selected file is empty.');
+
+        setForceShowLargeRaw(false);
+        onChangeUploadedFiles([]);
+        onChangeSingleFileName(file.name);
+        onChangeOverrides({
+          subject: '',
+          paper: '',
+          chapterNumber: '',
+          chapterTitle: '',
+        });
+        onChangeText(content);
+        setInputMode('paste');
         return;
       }
 
-      setForceShowLargeRaw(false);
+      // Multi-file batch path (2+ files, or adding onto existing single/batch files)
+      const seedExisting: UploadedSourceFile[] =
+        appendToBatch && uploadedFiles.length === 0 && rawText.trim()
+          ? [
+              {
+                id: `file-existing-${Date.now()}`,
+                name: singleFileName || 'Pasted_questions.txt',
+                content: rawText,
+                size: rawText.length,
+              },
+            ]
+          : uploadedFiles;
+
+      const loaded: UploadedSourceFile[] = [];
+      const failedNames: string[] = [];
+
+      const readResults = await Promise.all(
+        files.map(async (file, idx) => {
+          const content = await file.text();
+          return { file, content, idx };
+        })
+      );
+
+      const baseStamp = Date.now();
+      for (const { file, content, idx } of readResults) {
+        const trimmed = content.trim();
+        if (!trimmed) {
+          failedNames.push(`${file.name} (empty)`);
+          continue;
+        }
+        const looksLikeJson =
+          file.name.toLowerCase().endsWith('.json') ||
+          file.type === 'application/json' ||
+          trimmed.startsWith('{') ||
+          trimmed.startsWith('[');
+        if (looksLikeJson) {
+          const jsonCheck = parseQuestionsJson(trimmed, undefined, file.name);
+          if (!jsonCheck.ok) {
+            failedNames.push(`${file.name} (invalid JSON)`);
+            continue;
+          }
+        }
+
+        loaded.push({
+          id: `file-${baseStamp}-${idx}-${file.name}`,
+          name: file.name,
+          content,
+          size: file.size || content.length,
+        });
+      }
+
+      if (loaded.length === 0) {
+        setUploadError(
+          failedNames.length > 0
+            ? `Could not import: ${failedNames.join(', ')}.`
+            : 'No valid .txt, .md, or .json files were selected.'
+        );
+        return;
+      }
+
+      if (failedNames.length > 0) {
+        setUploadError(
+          `Skipped ${failedNames.length} invalid or empty file(s): ${failedNames.join(', ')}`
+        );
+      }
+
+      const nextBatch =
+        appendToBatch || seedExisting.length > 0
+          ? [...seedExisting, ...loaded]
+          : loaded;
+
+      onChangeText('');
+      onChangeSingleFileName(undefined);
       onChangeOverrides({
         subject: '',
         paper: '',
         chapterNumber: '',
         chapterTitle: '',
       });
-      onChangeText(content);
-      setInputMode('paste');
+      onChangeUploadedFiles(nextBatch);
+      setInputMode('upload');
     } catch {
       setUploadError(
-        'Could not read that file. Please try a valid .txt, .json, or .md file.'
+        'Could not read one or more files. Please try valid .txt, .json, or .md files.'
       );
     }
   };
@@ -126,15 +241,24 @@ export const ImportView: React.FC<ImportViewProps> = ({
             }`}
           >
             <Upload className="w-3.5 h-3.5" />
-            <span>Upload file</span>
+            <span>
+              {isBatchMode
+                ? `Upload files (${uploadedFiles.length})`
+                : 'Upload files'}
+            </span>
           </button>
         </div>
 
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={() => onChangeText('')}
-            disabled={!rawText}
+            onClick={() => {
+              onChangeText('');
+              onChangeSingleFileName(undefined);
+              onChangeUploadedFiles([]);
+              setUploadError(null);
+            }}
+            disabled={!rawText && !isBatchMode}
             aria-label="Clear source text"
             title="Clear source text"
             className="p-1.5 rounded-lg text-[#8B8696] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-[#F5F2EC] dark:hover:bg-[#23202E] disabled:opacity-40 transition-colors"
@@ -158,7 +282,38 @@ export const ImportView: React.FC<ImportViewProps> = ({
       </div>
 
       {inputMode === 'paste' ? (
-        isLargePayload ? (
+        isBatchMode ? (
+          <div className="p-6 sm:p-8 space-y-4">
+            <div className="rounded-xl bg-[#FAF9F7] dark:bg-[#121017] border border-[#EFECE7] dark:border-[#262332] p-4 space-y-1.5">
+              <div className="text-[13.5px] font-semibold text-[#1E1B24] dark:text-[#F4F2F7]">
+                Multi-file batch active ({uploadedFiles.length} files ·{' '}
+                {parsed.questions.length.toLocaleString()} MCQs detected)
+              </div>
+              <p className="text-[12.5px] text-[#6E6A78] dark:text-[#9892A8]">
+                Each file is automatically organized into its own detected subject, paper, chapter, and topics.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setInputMode('upload')}
+                className="px-3.5 py-1.5 rounded-xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-[12.5px] font-medium"
+              >
+                Manage uploaded files
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeUploadedFiles([]);
+                  setUploadError(null);
+                }}
+                className="px-3.5 py-1.5 rounded-xl border border-[#E5E0D8] dark:border-[#2E2A3B] text-[12.5px] font-medium text-rose-600 dark:text-rose-400 hover:border-rose-400"
+              >
+                Clear batch to paste text
+              </button>
+            </div>
+          </div>
+        ) : isLargePayload ? (
           <div className="p-6 sm:p-8 space-y-4">
             <div className="rounded-xl bg-[#FAF9F7] dark:bg-[#121017] border border-[#EFECE7] dark:border-[#262332] p-4 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -169,6 +324,11 @@ export const ImportView: React.FC<ImportViewProps> = ({
                   {(rawText.length / 1024).toFixed(1)} KB
                 </span>
               </div>
+              {singleFileName && (
+                <div className="text-[12px] text-[#6E6A78] dark:text-[#9892A8]">
+                  File: <span className="font-mono">{singleFileName}</span>
+                </div>
+              )}
               <p className="text-[12.5px] text-[#6E6A78] dark:text-[#9892A8]">
                 Raw editor preview is paused for large imports to keep typing and navigation fast. Click{' '}
                 <strong className="text-[#1E1B24] dark:text-[#F4F2F7]">Organize questions</strong>{' '}
@@ -190,6 +350,7 @@ export const ImportView: React.FC<ImportViewProps> = ({
                 type="button"
                 onClick={() => {
                   setForceShowLargeRaw(false);
+                  onChangeSingleFileName(undefined);
                   onChangeText('');
                 }}
                 className="px-3.5 py-1.5 rounded-xl border border-[#E5E0D8] dark:border-[#2E2A3B] text-[12.5px] font-medium text-rose-600 dark:text-rose-400 hover:border-rose-400"
@@ -202,7 +363,10 @@ export const ImportView: React.FC<ImportViewProps> = ({
           <textarea
             aria-label="Paste your questions"
             value={rawText}
-            onChange={(e) => onChangeText(e.target.value)}
+            onChange={(e) => {
+              if (!e.target.value) onChangeSingleFileName(undefined);
+              onChangeText(e.target.value);
+            }}
             placeholder={`Physics 1st Paper - Chapter 01: Chapter title\n\nTOPIC 1: Your topic\n\n01. Paste your question here... [Source: MAT&DAT]\n(a) Option one (b) Option two\n(c) Option three (d) Option four\nAnswer: (b) Option two`}
             rows={editorExpanded ? 22 : 16}
             className="w-full px-4 py-3.5 bg-transparent font-mono text-[12.5px] leading-[1.7] text-[#2A2633] dark:text-[#E7E3F0] placeholder:text-[#A49EAE] dark:placeholder:text-[#5F596E] focus:outline-none resize-y"
@@ -218,52 +382,157 @@ export const ImportView: React.FC<ImportViewProps> = ({
           onDrop={(e) => {
             e.preventDefault();
             setIsDragging(false);
-            handleFileUpload(e.dataTransfer.files?.[0]);
+            handleFilesUpload(e.dataTransfer.files, isBatchMode);
           }}
-          className={`p-8 text-center transition-colors ${
+          className={`p-6 sm:p-8 transition-colors ${
             isDragging ? 'bg-[#F4EFFD]/60 dark:bg-violet-950/30' : ''
           }`}
         >
           <input
             ref={fileInputRef}
             type="file"
+            multiple
             accept=".txt,.json,.md,.csv,application/json,text/plain"
-            aria-label="Upload TXT or JSON question file"
+            aria-label="Upload TXT or JSON question files"
             data-testid="upload-file-input"
             className="hidden"
             onChange={(e) => {
-              const file = e.target.files?.[0];
+              const selected = e.target.files ? Array.from(e.target.files) : [];
               e.target.value = '';
-              handleFileUpload(file);
+              handleFilesUpload(selected, isBatchMode);
             }}
           />
-          <div className="w-11 h-11 rounded-2xl bg-[#F4EFFD] dark:bg-violet-950/60 text-[#7C3AED] dark:text-violet-300 flex items-center justify-center mx-auto mb-3">
-            <FileText className="w-5 h-5" />
-          </div>
-          <p className="text-[14px] font-medium text-[#1E1B24] dark:text-[#F4F2F7] mb-1">
-            Import a TXT or JSON question file
-          </p>
-          <p className="text-[12.5px] text-[#7D7789] dark:text-[#9892A8] mb-4">
-            Supports UTF-8 <code className="font-mono">.txt</code>,{' '}
-            <code className="font-mono">.md</code>, and exported{' '}
-            <code className="font-mono">.json</code> MCQ files (English &amp; বাংলা).
-          </p>
-          {uploadError && (
-            <p
-              role="alert"
-              className="text-[12.5px] text-rose-600 dark:text-rose-400 mb-3"
-            >
-              {uploadError}
-            </p>
+
+          {isBatchMode ? (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-left">
+                  <h3 className="text-[14px] font-semibold text-[#1E1B24] dark:text-[#F4F2F7]">
+                    Uploaded files ({uploadedFiles.length})
+                  </h3>
+                  <p className="text-[12px] text-[#7D7789] dark:text-[#9892A8]">
+                    Drop or add more files — subject, chapter, and topics are detected per file.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-[12.5px] font-medium transition-colors cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Add more files</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeUploadedFiles([]);
+                      setUploadError(null);
+                    }}
+                    className="px-3 py-1.5 rounded-xl border border-[#E5E0D8] dark:border-[#2E2A3B] text-[12.5px] font-medium text-rose-600 dark:text-rose-400 hover:border-rose-400 cursor-pointer"
+                  >
+                    Clear all
+                  </button>
+                </div>
+              </div>
+
+              {uploadError && (
+                <p
+                  role="alert"
+                  className="text-[12.5px] text-amber-700 dark:text-amber-300 text-left"
+                >
+                  {uploadError}
+                </p>
+              )}
+
+              <div
+                data-testid="uploaded-files-list"
+                className="space-y-2 max-h-64 overflow-y-auto pr-1"
+              >
+                {uploadedFiles.map((file, idx) => {
+                  const res = uploadedFileResults[idx];
+                  const sec = res?.structure.sections?.[0];
+                  const qCount = res?.structure.questions.length ?? 0;
+                  const topicCount = res?.structure.topics.length ?? 0;
+                  return (
+                    <div
+                      key={file.id}
+                      className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[#FAF9F7] dark:bg-[#121017] border border-[#EFECE7] dark:border-[#262332] text-left"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <FileText className="w-3.5 h-3.5 text-[#7C3AED] dark:text-violet-300 shrink-0" />
+                          <span className="text-[13px] font-medium text-[#1E1B24] dark:text-[#F4F2F7] truncate">
+                            {file.name}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-[11.5px] text-[#7D7789] dark:text-[#9892A8] truncate">
+                          {res && !res.ok ? (
+                            <span className="text-amber-700 dark:text-amber-300">
+                              {res.error || 'No questions detected'}
+                            </span>
+                          ) : (
+                            <span>
+                              {sec
+                                ? `${sec.subject} (${sec.paper}) · Ch ${sec.chapterNumber}: ${sec.chapterTitle}`
+                                : `${res?.structure.subject ?? 'General'} · Ch ${res?.structure.chapterNumber ?? '01'}`}{' '}
+                              · {topicCount} {topicCount === 1 ? 'topic' : 'topics'} ·{' '}
+                              <strong className="font-semibold text-[#6D28D9] dark:text-violet-300">
+                                {qCount} MCQ
+                              </strong>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeUploadedFiles(
+                            uploadedFiles.filter((item) => item.id !== file.id)
+                          )
+                        }
+                        aria-label={`Remove ${file.name}`}
+                        className="p-1.5 rounded-lg text-[#8B8696] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-white dark:hover:bg-[#1E1C28] shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="text-center py-2">
+              <div className="w-11 h-11 rounded-2xl bg-[#F4EFFD] dark:bg-violet-950/60 text-[#7C3AED] dark:text-violet-300 flex items-center justify-center mx-auto mb-3">
+                <FileText className="w-5 h-5" />
+              </div>
+              <p className="text-[14px] font-medium text-[#1E1B24] dark:text-[#F4F2F7] mb-1">
+                Import one or multiple TXT / JSON files
+              </p>
+              <p className="text-[12.5px] text-[#7D7789] dark:text-[#9892A8] mb-4">
+                Select or drop multiple <code className="font-mono">.txt</code>,{' '}
+                <code className="font-mono">.md</code>, and{' '}
+                <code className="font-mono">.json</code> files at once — each file&apos;s subject, chapter, and topics are detected automatically.
+              </p>
+              {uploadError && (
+                <p
+                  role="alert"
+                  className="text-[12.5px] text-rose-600 dark:text-rose-400 mb-3"
+                >
+                  {uploadError}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-[13px] font-medium transition-colors cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                <span>Choose .txt or .json files</span>
+              </button>
+            </div>
           )}
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-[13px] font-medium transition-colors cursor-pointer"
-          >
-            <Upload className="w-4 h-4" />
-            <span>Choose .txt or .json file</span>
-          </button>
         </div>
       )}
 
@@ -273,7 +542,9 @@ export const ImportView: React.FC<ImportViewProps> = ({
           <span>English & বাংলা welcome</span>
         </span>
         <span className="tabular-nums">
-          {rawText.length.toLocaleString()} characters
+          {isBatchMode
+            ? `${uploadedFiles.length} files · ${uploadedTotalChars.toLocaleString()} characters`
+            : `${rawText.length.toLocaleString()} characters`}
         </span>
       </div>
     </div>
@@ -330,6 +601,8 @@ export const ImportView: React.FC<ImportViewProps> = ({
             <button
               type="button"
               onClick={() => {
+                onChangeUploadedFiles([]);
+                onChangeSingleFileName(undefined);
                 onChangeText(SAMPLE_PHYSICS_TEXT);
                 onChangeOverrides({
                   subject: '',
@@ -337,6 +610,7 @@ export const ImportView: React.FC<ImportViewProps> = ({
                   chapterNumber: '',
                   chapterTitle: '',
                 });
+                setInputMode('paste');
               }}
               className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[#6D28D9] dark:text-violet-300 hover:underline whitespace-nowrap shrink-0"
             >
@@ -391,28 +665,12 @@ export const ImportView: React.FC<ImportViewProps> = ({
               </span>
             </div>
 
-            {/* Subject & Paper */}
-            <div className="rounded-xl bg-[#FAF9F7] dark:bg-[#121017] border border-[#EFECE7] dark:border-[#262332] p-3">
-              {!editingMeta ? (
-                <div className="flex items-center justify-between gap-2">
-                  <div className="grid grid-cols-2 gap-4 flex-1">
-                    <div>
-                      <div className="text-[11px] text-[#8B8696] dark:text-[#8C869C]">
-                        Subject
-                      </div>
-                      <strong className="text-[13.5px] font-semibold text-[#1E1B24] dark:text-[#F4F2F7]">
-                        {parsed.subject}
-                      </strong>
-                    </div>
-                    <div>
-                      <div className="text-[11px] text-[#8B8696] dark:text-[#8C869C]">
-                        Paper
-                      </div>
-                      <strong className="text-[13.5px] font-semibold text-[#1E1B24] dark:text-[#F4F2F7]">
-                        {parsed.paper}
-                      </strong>
-                    </div>
-                  </div>
+            {parsed.sections && parsed.sections.length > 1 && !editingMeta ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-[12px]">
+                  <span className="font-medium text-[#555061] dark:text-[#B4AEC2]">
+                    Detected subjects &amp; chapters ({parsed.sections.length})
+                  </span>
                   <button
                     type="button"
                     onClick={() => {
@@ -425,97 +683,181 @@ export const ImportView: React.FC<ImportViewProps> = ({
                       setEditingMeta(true);
                     }}
                     aria-label="Edit detected details"
-                    className="p-1.5 rounded-lg text-[#8B8696] hover:text-[#6D28D9] dark:hover:text-violet-300 hover:bg-white dark:hover:bg-[#1E1C28] transition-colors"
+                    className="text-[11.5px] text-[#6D28D9] dark:text-violet-300 hover:underline"
                   >
-                    <Pencil className="w-3.5 h-3.5" />
+                    Override all
                   </button>
                 </div>
-              ) : (
-                <div className="space-y-2.5">
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[10.5px] text-[#7D7789] mb-1">
-                        Subject
-                      </label>
-                      <input
-                        type="text"
-                        value={overrides.subject}
-                        onChange={(e) =>
-                          onChangeOverrides({ ...overrides, subject: e.target.value })
-                        }
-                        className="w-full px-2.5 py-1 rounded-lg bg-white dark:bg-[#1A1822] border border-[#E5E0D8] dark:border-[#302C3D] text-[12.5px] text-[#1E1B24] dark:text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10.5px] text-[#7D7789] mb-1">
-                        Paper
-                      </label>
-                      <input
-                        type="text"
-                        value={overrides.paper}
-                        onChange={(e) =>
-                          onChangeOverrides({ ...overrides, paper: e.target.value })
-                        }
-                        className="w-full px-2.5 py-1 rounded-lg bg-white dark:bg-[#1A1822] border border-[#E5E0D8] dark:border-[#302C3D] text-[12.5px] text-[#1E1B24] dark:text-white"
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <div>
-                      <label className="block text-[10.5px] text-[#7D7789] mb-1">
-                        Chapter #
-                      </label>
-                      <input
-                        type="text"
-                        value={overrides.chapterNumber}
-                        onChange={(e) =>
-                          onChangeOverrides({
-                            ...overrides,
-                            chapterNumber: e.target.value,
-                          })
-                        }
-                        className="w-full px-2.5 py-1 rounded-lg bg-white dark:bg-[#1A1822] border border-[#E5E0D8] dark:border-[#302C3D] text-[12.5px] text-[#1E1B24] dark:text-white"
-                      />
-                    </div>
-                    <div className="col-span-2">
-                      <label className="block text-[10.5px] text-[#7D7789] mb-1">
-                        Chapter title
-                      </label>
-                      <input
-                        type="text"
-                        value={overrides.chapterTitle}
-                        onChange={(e) =>
-                          onChangeOverrides({
-                            ...overrides,
-                            chapterTitle: e.target.value,
-                          })
-                        }
-                        className="w-full px-2.5 py-1 rounded-lg bg-white dark:bg-[#1A1822] border border-[#E5E0D8] dark:border-[#302C3D] text-[12.5px] text-[#1E1B24] dark:text-white"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() => setEditingMeta(false)}
-                      className="text-[12px] font-medium text-[#6D28D9] dark:text-violet-300 hover:underline"
+                <div
+                  data-testid="detected-sections-list"
+                  className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5"
+                >
+                  {parsed.sections.map((sec) => (
+                    <div
+                      key={sec.chapterKey}
+                      className="rounded-xl bg-[#FAF9F7] dark:bg-[#121017] border border-[#EFECE7] dark:border-[#262332] px-3 py-2 flex items-center justify-between gap-2"
                     >
-                      Done
-                    </button>
-                  </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-[#8B8696] dark:text-[#8C869C] truncate">
+                          {sec.subject} · {sec.paper} · Chapter {sec.chapterNumber}
+                        </div>
+                        <strong className="block text-[13px] font-semibold text-[#1E1B24] dark:text-[#F4F2F7] truncate">
+                          {sec.chapterTitle}
+                        </strong>
+                      </div>
+                      <span className="text-[11.5px] font-mono-tabular font-medium text-[#6D28D9] dark:text-violet-300 shrink-0">
+                        {sec.questionCount} Q
+                      </span>
+                    </div>
+                  ))}
                 </div>
-              )}
-            </div>
-
-            {/* Chapter */}
-            <div className="rounded-xl bg-[#FAF9F7] dark:bg-[#121017] border border-[#EFECE7] dark:border-[#262332] p-3">
-              <div className="text-[10.5px] font-semibold tracking-wider uppercase text-[#8B8696] dark:text-[#8C869C]">
-                Chapter {parsed.chapterNumber}
               </div>
-              <strong className="text-[14px] font-semibold text-[#1E1B24] dark:text-[#F4F2F7]">
-                {parsed.chapterTitle}
-              </strong>
-            </div>
+            ) : (
+              <>
+                {/* Subject & Paper */}
+                <div className="rounded-xl bg-[#FAF9F7] dark:bg-[#121017] border border-[#EFECE7] dark:border-[#262332] p-3">
+                  {!editingMeta ? (
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="grid grid-cols-2 gap-4 flex-1">
+                        <div>
+                          <div className="text-[11px] text-[#8B8696] dark:text-[#8C869C]">
+                            Subject
+                          </div>
+                          <strong className="text-[13.5px] font-semibold text-[#1E1B24] dark:text-[#F4F2F7]">
+                            {parsed.subject}
+                          </strong>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-[#8B8696] dark:text-[#8C869C]">
+                            Paper
+                          </div>
+                          <strong className="text-[13.5px] font-semibold text-[#1E1B24] dark:text-[#F4F2F7]">
+                            {parsed.paper}
+                          </strong>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onChangeOverrides({
+                            subject: overrides.subject || parsed.subject,
+                            paper: overrides.paper || parsed.paper,
+                            chapterNumber: overrides.chapterNumber || parsed.chapterNumber,
+                            chapterTitle: overrides.chapterTitle || parsed.chapterTitle,
+                          });
+                          setEditingMeta(true);
+                        }}
+                        aria-label="Edit detected details"
+                        className="p-1.5 rounded-lg text-[#8B8696] hover:text-[#6D28D9] dark:hover:text-violet-300 hover:bg-white dark:hover:bg-[#1E1C28] transition-colors"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10.5px] text-[#7D7789] mb-1">
+                            Subject
+                          </label>
+                          <input
+                            type="text"
+                            value={overrides.subject}
+                            onChange={(e) =>
+                              onChangeOverrides({ ...overrides, subject: e.target.value })
+                            }
+                            className="w-full px-2.5 py-1 rounded-lg bg-white dark:bg-[#1A1822] border border-[#E5E0D8] dark:border-[#302C3D] text-[12.5px] text-[#1E1B24] dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10.5px] text-[#7D7789] mb-1">
+                            Paper
+                          </label>
+                          <input
+                            type="text"
+                            value={overrides.paper}
+                            onChange={(e) =>
+                              onChangeOverrides({ ...overrides, paper: e.target.value })
+                            }
+                            className="w-full px-2.5 py-1 rounded-lg bg-white dark:bg-[#1A1822] border border-[#E5E0D8] dark:border-[#302C3D] text-[12.5px] text-[#1E1B24] dark:text-white"
+                          />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div>
+                          <label className="block text-[10.5px] text-[#7D7789] mb-1">
+                            Chapter #
+                          </label>
+                          <input
+                            type="text"
+                            value={overrides.chapterNumber}
+                            onChange={(e) =>
+                              onChangeOverrides({
+                                ...overrides,
+                                chapterNumber: e.target.value,
+                              })
+                            }
+                            className="w-full px-2.5 py-1 rounded-lg bg-white dark:bg-[#1A1822] border border-[#E5E0D8] dark:border-[#302C3D] text-[12.5px] text-[#1E1B24] dark:text-white"
+                          />
+                        </div>
+                        <div className="col-span-2">
+                          <label className="block text-[10.5px] text-[#7D7789] mb-1">
+                            Chapter title
+                          </label>
+                          <input
+                            type="text"
+                            value={overrides.chapterTitle}
+                            onChange={(e) =>
+                              onChangeOverrides({
+                                ...overrides,
+                                chapterTitle: e.target.value,
+                              })
+                            }
+                            className="w-full px-2.5 py-1 rounded-lg bg-white dark:bg-[#1A1822] border border-[#E5E0D8] dark:border-[#302C3D] text-[12.5px] text-[#1E1B24] dark:text-white"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex justify-end gap-3">
+                        {isBatchMode && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onChangeOverrides({
+                                subject: '',
+                                paper: '',
+                                chapterNumber: '',
+                                chapterTitle: '',
+                              });
+                              setEditingMeta(false);
+                            }}
+                            className="text-[12px] text-[#7D7789] hover:underline"
+                          >
+                            Reset to auto-detected
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setEditingMeta(false)}
+                          className="text-[12px] font-medium text-[#6D28D9] dark:text-violet-300 hover:underline"
+                        >
+                          Done
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Chapter */}
+                <div className="rounded-xl bg-[#FAF9F7] dark:bg-[#121017] border border-[#EFECE7] dark:border-[#262332] p-3">
+                  <div className="text-[10.5px] font-semibold tracking-wider uppercase text-[#8B8696] dark:text-[#8C869C]">
+                    Chapter {parsed.chapterNumber}
+                  </div>
+                  <strong className="text-[14px] font-semibold text-[#1E1B24] dark:text-[#F4F2F7]">
+                    {parsed.chapterTitle}
+                  </strong>
+                </div>
+              </>
+            )}
 
             {/* Topics */}
             <div>

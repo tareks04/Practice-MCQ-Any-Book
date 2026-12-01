@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   SAMPLE_PHYSICS_TEXT,
   buildChapterKey,
+  inferMetadataFromHint,
+  parseMultipleFiles,
   parseQuestionsJson,
   parseQuestionsText,
   validateQuestion,
@@ -458,5 +460,109 @@ test('calculates storage quota percentage against 100 MB capacity', () => {
   });
   assert.ok(est > 4_000_000);
 });
+
+test('infers subject, paper, chapter, and topic accurately from filenames and varied English/Bangla headers', () => {
+  const hint1 = inferMetadataFromHint('Physics_2nd_Paper_Ch_03_Current_Electricity.txt');
+  assert.equal(hint1.subject, 'Physics');
+  assert.equal(hint1.paper, '2nd Paper');
+  assert.equal(hint1.chapterNumber, '03');
+  assert.equal(hint1.chapterTitle, 'Current Electricity');
+
+  const hint2 = inferMetadataFromHint('উচ্চতর_গণিত_২য়_পত্র_অধ্যায়_৪.txt');
+  assert.equal(hint2.subject, 'Higher Math');
+  assert.equal(hint2.paper, '2nd Paper');
+  assert.equal(hint2.chapterNumber, '04');
+
+  const variedText = `## Chemistry (2nd Paper), Ch-02: জৈব রসায়ন
+### Type 1: হাইড্রোকার্বন (15)
+01. অ্যালকেনের সাধারণ সংকেত কী? [Source: MAT&DAT]
+(a) CnH2n+2 (b) CnH2n (c) CnH2n-2 (d) CnHn
+উত্তর: (a) CnH2n+2
+
+টপিক ২ঃ অ্যালকোহল ও ইথার [২০]
+০২। ইথানলের সংকেত কোনটি? [Source: অনুশীলনী]
+(a) CH3OH (b) C2H5OH (c) C3H7OH (d) HCHO
+উত্তর: (b) C2H5OH`;
+
+  const parsed = parseQuestionsText(variedText);
+  assert.equal(parsed.subject, 'Chemistry');
+  assert.equal(parsed.paper, '2nd Paper');
+  assert.equal(parsed.chapterNumber, '02');
+  assert.equal(parsed.chapterTitle, 'জৈব রসায়ন');
+  assert.equal(parsed.topics.length, 2);
+  assert.equal(parsed.topics[0].number, '01');
+  assert.equal(parsed.topics[0].title, 'হাইড্রোকার্বন');
+  assert.equal(parsed.topics[1].number, '02');
+  assert.equal(parsed.topics[1].title, 'অ্যালকোহল ও ইথার');
+});
+
+test('parses multiple uploaded files and mid-document chapter transitions into separate subjects/chapters/topics', () => {
+  const txtFileNoHeader = `TOPIC 1: Newton Laws
+01. SI unit of force? [Source: MAT&DAT]
+(a) Newton (b) Joule (c) Watt (d) Ohm
+Answer: (a) Newton`;
+
+  const banglaTxtMultiSection = `Biology 1st Paper - Chapter 01: কোষ ও এর গঠন
+টপিক ১: কোষ প্রাচীর
+০১। কোষ প্রাচীরের প্রধান উপাদান কী? [Source: অনুশীলনী]
+(a) সেলুলোজ (b) কাইটিন (c) লিগনিন (d) পেকটিন
+উত্তর: (a) সেলুলোজ
+
+Biology 2nd Paper - Chapter 04: রক্ত ও সংবহন
+Topic 1: লোহিত রক্তকণিকা
+01. লোহিত রক্তকণিকার আয়ুষ্কাল কত দিন? [Source: EXTRA]
+(a) ৬০ (b) ৯০ (c) ১২০ (d) ১৫০
+উত্তর: (c) ১২০`;
+
+  const jsonFile = JSON.stringify({
+    questions: [
+      {
+        numberLabel: '01',
+        text: 'What is the value of i^2?',
+        options: [
+          { key: 'a', text: '1' },
+          { key: 'b', text: '-1' },
+        ],
+        correctKey: 'b',
+        topicNumber: '01',
+        topicTitle: 'Complex Numbers',
+        source: 'EXTRA',
+      },
+    ],
+  });
+
+  const multi = parseMultipleFiles([
+    { name: 'Physics_1st_Paper_Chapter_04_Newtonian_Mechanics.txt', content: txtFileNoHeader },
+    { name: 'biology_notes.txt', content: banglaTxtMultiSection },
+    { name: 'Higher_Math_2nd_Paper_Ch_03_Complex_Numbers.json', content: jsonFile },
+  ]);
+
+  assert.equal(multi.errors.length, 0);
+  assert.equal(multi.structure.questions.length, 4);
+  assert.equal(multi.structure.sections?.length, 4);
+
+  const [qPhys, qBio1, qBio2, qMath] = multi.structure.questions;
+  assert.equal(qPhys.subject, 'Physics');
+  assert.equal(qPhys.paper, '1st Paper');
+  assert.equal(qPhys.chapterNumber, '04');
+  assert.equal(qPhys.chapterTitle, 'Newtonian Mechanics');
+  assert.equal(qPhys.topicTitle, 'Newton Laws');
+
+  assert.equal(qBio1.subject, 'Biology');
+  assert.equal(qBio1.paper, '1st Paper');
+  assert.equal(qBio1.chapterNumber, '01');
+  assert.equal(qBio1.topicTitle, 'কোষ প্রাচীর');
+
+  assert.equal(qBio2.subject, 'Biology');
+  assert.equal(qBio2.paper, '2nd Paper');
+  assert.equal(qBio2.chapterNumber, '04');
+  assert.equal(qBio2.topicTitle, 'লোহিত রক্তকণিকা');
+
+  assert.equal(qMath.subject, 'Higher Math');
+  assert.equal(qMath.paper, '2nd Paper');
+  assert.equal(qMath.chapterNumber, '03');
+  assert.equal(qMath.topicTitle, 'Complex Numbers');
+});
+
 
 

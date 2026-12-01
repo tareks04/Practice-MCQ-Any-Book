@@ -1,6 +1,7 @@
 import type {
   DraftQuestion,
   OptionItem,
+  ParsedSectionSummary,
   ParsedSourceSummary,
   ParsedStructure,
   ParsedTopicSummary,
@@ -169,79 +170,375 @@ export function formatNumberLabel(rawNum: string, fallbackIndex: number): string
   return String(fallbackIndex).padStart(2, '0');
 }
 
-function parseHeaderMetadata(lines: string[]): {
+const SUBJECT_PATTERNS: Array<{ regex: RegExp; canonical?: string }> = [
+  { regex: /\b(Higher\s+Math(?:ematics)?)\b/i, canonical: 'Higher Math' },
+  { regex: /\b(General\s+Knowledge)\b/i, canonical: 'General Knowledge' },
+  { regex: /উচ্চতর\s*গণিত/, canonical: 'Higher Math' },
+  { regex: /সাধারণ\s*জ্ঞান/, canonical: 'সাধারণ জ্ঞান' },
+  { regex: /তথ্য\s*ও\s*যোগাযোগ\s*প্রযুক্তি/, canonical: 'ICT' },
+  { regex: /\b(Physics|Chemistry|Biology|Botany|Zoology|Mathematics|Math|English|Bangla|ICT|Statistics|Economics|Accounting|Finance)\b/i },
+  { regex: /(পদার্থবিজ্ঞান|পদার্থ|রসায়ন|রসায়ন|জীববিজ্ঞান|উদ্ভিদবিজ্ঞান|প্রাণিবিজ্ঞান|গণিত|বাংলা|ইংরেজি|আইসিটি|অর্থনীতি|পরিসংখ্যান)/ },
+];
+
+const BENGALI_ORDINAL_CHAPTERS: Array<[RegExp, string]> = [
+  [/প্রথম\s*অধ্যায়/, '01'],
+  [/দ্বিতীয়\s*অধ্যায়/, '02'],
+  [/তৃতীয়\s*অধ্যায়/, '03'],
+  [/চতুর্থ\s*অধ্যায়/, '04'],
+  [/পঞ্চম\s*অধ্যায়/, '05'],
+  [/ষষ্ঠ\s*অধ্যায়/, '06'],
+  [/সপ্তম\s*অধ্যায়/, '07'],
+  [/অষ্টম\s*অধ্যায়/, '08'],
+  [/নবম\s*অধ্যায়/, '09'],
+  [/দশম\s*অধ্যায়/, '10'],
+  [/একাদশ\s*অধ্যায়/, '11'],
+  [/দ্বাদশ\s*অধ্যায়/, '12'],
+];
+
+function normalizePaperLabel(rawPaper: string): '1st Paper' | '2nd Paper' {
+  const nfc = rawPaper.normalize('NFC').toLowerCase();
+  if (
+    nfc.includes('2') ||
+    nfc.includes('২') ||
+    nfc.includes('ii') ||
+    nfc.includes('দ্বিতীয়') ||
+    nfc.includes('2nd')
+  ) {
+    return '2nd Paper';
+  }
+  return '1st Paper';
+}
+
+function cleanMetadataTitle(raw: string): string {
+  return raw
+    .replace(/^[\s:\-–—|,()]+/, '')
+    .replace(/[\s\-–—|,]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export interface InferredMetadataHint {
+  subject?: string;
+  paper?: string;
+  chapterNumber?: string;
+  chapterTitle?: string;
+}
+
+export function inferMetadataFromHint(rawHint?: string): InferredMetadataHint {
+  if (!rawHint || !rawHint.trim()) return {};
+  const cleaned = rawHint
+    .normalize('NFC')
+    .replace(/\.(?:txt|json|md|csv|pdf)$/i, '')
+    .replace(/[_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const result: InferredMetadataHint = {};
+
+  for (const entry of SUBJECT_PATTERNS) {
+    const m = cleaned.match(entry.regex);
+    if (m) {
+      if (entry.canonical) {
+        result.subject = entry.canonical;
+      } else {
+        const rawSubj = m[1].trim();
+        result.subject = /^[a-z]+$/i.test(rawSubj)
+          ? rawSubj.toUpperCase() === 'ICT'
+            ? 'ICT'
+            : rawSubj.charAt(0).toUpperCase() + rawSubj.slice(1).toLowerCase()
+          : rawSubj;
+      }
+      break;
+    }
+  }
+
+  const paperMatch = cleaned.match(
+    /(?:\b(?:1st|2nd)\s*(?:Paper)?\b|\bPaper\s*[-–—]?\s*(?:1|2|I|II)\b|\bPart\s*[-–—]?\s*(?:1|2)\b|(?:১ম|২য়|প্রথম|দ্বিতীয়)\s*(?:পত্র)?)/i
+  );
+  if (paperMatch) {
+    result.paper = normalizePaperLabel(paperMatch[0]);
+  }
+
+  const chMatch = cleaned.match(
+    /(?:Chapter|Ch\.?|অধ্যায়)\s*[-–—:#]?\s*([0-9০-৯]+)(?:\s*[:\-–—]?\s*([^([\]\n]+))?/i
+  );
+  if (chMatch) {
+    result.chapterNumber = formatNumberLabel(chMatch[1], 1);
+    const maybeTitle = chMatch[2] ? cleanMetadataTitle(chMatch[2]) : '';
+    if (maybeTitle && maybeTitle.length >= 2 && !/^(?:pdf|txt|json|md)$/i.test(maybeTitle)) {
+      result.chapterTitle = maybeTitle;
+    }
+  } else {
+    for (const [ordRegex, chNum] of BENGALI_ORDINAL_CHAPTERS) {
+      if (ordRegex.test(cleaned)) {
+        result.chapterNumber = chNum;
+        break;
+      }
+    }
+  }
+
+  return result;
+}
+
+const QUESTION_LINE_GUARD = /^\s*[0-9০-৯]+\s*[।.)]\s*/;
+const OPTION_LINE_GUARD = /^\s*\(?[a-dA-Dকখগঘ]\)\s*/;
+const ANSWER_LINE_GUARD = /^\s*(?:উত্তর|Answer|Ans)\s*[:ঃ\-–—]/i;
+
+export function parseTopicHeaderLine(rawLine: string): {
+  number: string | null;
+  title: string;
+} | null {
+  const nfc = rawLine
+    .normalize('NFC')
+    .replace(/^\s{0,3}#{1,6}\s*/, '')
+    .replace(/^\s*\*\*(.+?)\*\*\s*$/, '$1')
+    .replace(/^\s*\[(.+?)\]\s*$/, '$1')
+    .trim();
+
+  if (
+    !nfc ||
+    QUESTION_LINE_GUARD.test(nfc) ||
+    OPTION_LINE_GUARD.test(nfc) ||
+    ANSWER_LINE_GUARD.test(nfc)
+  ) {
+    return null;
+  }
+
+  const topicMatch = nfc.match(
+    /^\s*(?:TOPIC|Sub[\s-]?topic|Type|Section|টপিক|উপ[\s-]?টপিক|টাইপ|অনুচ্ছেদ)\s*[-–—]?\s*([0-9০-৯]+)?\s*(?:[:ঃ\-–—.|]\s*(.+)|(.+))$/i
+  );
+  if (!topicMatch) return null;
+
+  const rawTitle = (topicMatch[2] ?? topicMatch[3] ?? '').trim();
+  if (!rawTitle) return null;
+
+  // Strip trailing question count indicators like "(15)", "(৭২)", "[15]", "(15 টি)"
+  const strippedTitle = rawTitle
+    .replace(/\s*(?:\([0-9০-৯]+\s*(?:টি|টা|q|qs|questions?)?\)|\[[0-9০-৯]+\])\s*$/i, '')
+    .trim();
+
+  if (!strippedTitle) return null;
+
+  return {
+    number: topicMatch[1] ? toAsciiDigits(topicMatch[1]) : null,
+    title: strippedTitle,
+  };
+}
+
+interface ParsedSectionLineUpdate {
+  subject?: string;
+  paper?: string;
+  chapterNumber?: string;
+  chapterTitle?: string;
+  declaredTotal?: number;
+  isChapterTransition: boolean;
+}
+
+function parseSectionHeaderLine(rawLine: string): ParsedSectionLineUpdate | null {
+  const line = rawLine
+    .normalize('NFC')
+    .replace(/^\s{0,3}#{1,6}\s*/, '')
+    .replace(/^\s*\*\*(.+?)\*\*\s*$/, '$1')
+    .trim();
+
+  if (
+    !line ||
+    QUESTION_LINE_GUARD.test(line) ||
+    OPTION_LINE_GUARD.test(line) ||
+    ANSWER_LINE_GUARD.test(line) ||
+    parseTopicHeaderLine(line) !== null
+  ) {
+    return null;
+  }
+
+  const totalMatch = line.match(
+    /(?:CORRECTED\s+TOTAL|TOTAL\s+QUESTIONS?)\s*[:ঃ\-]\s*([0-9০-৯]+)/i
+  );
+  if (totalMatch) {
+    const n = Number.parseInt(toAsciiDigits(totalMatch[1]), 10);
+    if (Number.isFinite(n)) {
+      return { declaredTotal: n, isChapterTransition: false };
+    }
+  }
+
+  // Full header: Physics 1st Paper - Chapter 01: Title / Chemistry (2nd Paper) Ch-02: Title
+  const fullHeaderMatch = line.match(
+    /^([A-Za-z\u0980-\u09FF\s]+?)(?:\s*[\(\[]?\s*(1st\s*Paper|2nd\s*Paper|Paper\s*[-–—]?\s*[12]|Part\s*[-–—]?\s*[12]|১ম\s*পত্র|২য়\s*পত্র|প্রথম\s*পত্র|দ্বিতীয়\s*পত্র)\s*[\)\]]?)?\s*(?:[-–—:|,]|\s+)\s*(?:Chapter|Ch\.?|অধ্যায়)\s*[-–—:#]?\s*([0-9০-৯]+)\s*(?:[:ঃ\-–—.|]\s*(.+)|\(([^)]+)\))?$/i
+  );
+  if (fullHeaderMatch) {
+    const candidateSubject = cleanMetadataTitle(fullHeaderMatch[1]);
+    // Guard against accidentally matching prose sentences
+    if (
+      candidateSubject &&
+      candidateSubject.split(/\s+/).length <= 4 &&
+      !/[?।]/.test(candidateSubject)
+    ) {
+      const titleRaw = (fullHeaderMatch[4] ?? fullHeaderMatch[5] ?? '').trim();
+      return {
+        subject: candidateSubject,
+        paper: fullHeaderMatch[2]
+          ? normalizePaperLabel(fullHeaderMatch[2])
+          : undefined,
+        chapterNumber: formatNumberLabel(fullHeaderMatch[3], 1),
+        chapterTitle: titleRaw ? cleanMetadataTitle(titleRaw) : undefined,
+        isChapterTransition: true,
+      };
+    }
+  }
+
+  // Chapter-only line: Chapter 01: Title / Ch-02: Title / অধ্যায় ০৩ - Title
+  const chapterOnlyMatch = line.match(
+    /^(?:Chapter|Ch\.?|অধ্যায়)\s*[-–—:#]?\s*([0-9০-৯]+)\s*(?:[:ঃ\-–—.|]\s*(.+)|\(([^)]+)\))?$/i
+  );
+  if (chapterOnlyMatch) {
+    const titleRaw = (chapterOnlyMatch[2] ?? chapterOnlyMatch[3] ?? '').trim();
+    return {
+      chapterNumber: formatNumberLabel(chapterOnlyMatch[1], 1),
+      chapterTitle: titleRaw ? cleanMetadataTitle(titleRaw) : undefined,
+      isChapterTransition: true,
+    };
+  }
+
+  // Bengali ordinal chapter line: দ্বিতীয় অধ্যায়: ভেক্টর
+  for (const [ordRegex, chNum] of BENGALI_ORDINAL_CHAPTERS) {
+    const m = line.match(
+      new RegExp(`^${ordRegex.source}(?:\\s*[:ঃ\\-–—.|]\\s*(.+))?$`, 'i')
+    );
+    if (m) {
+      return {
+        chapterNumber: chNum,
+        chapterTitle: m[1] ? cleanMetadataTitle(m[1]) : undefined,
+        isChapterTransition: true,
+      };
+    }
+  }
+
+  // Explicit key-value metadata lines: Subject: ... / বিষয়: ...
+  const subjectLine = line.match(/^(?:Subject|বিষয়)\s*[:ঃ\-–—]\s*(.+)$/i);
+  if (subjectLine) {
+    return {
+      subject: cleanMetadataTitle(subjectLine[1]),
+      isChapterTransition: true,
+    };
+  }
+
+  const paperLine = line.match(/^(?:Paper|পত্র)\s*[:ঃ\-–—]\s*(.+)$/i);
+  if (paperLine) {
+    return {
+      paper: normalizePaperLabel(paperLine[1]),
+      isChapterTransition: false,
+    };
+  }
+
+  // Source line containing filename hint: Source: Physics_1st_Paper_Chapter_1.pdf (...)
+  const sourceLine = line.match(/^Source\s*[:ঃ\-]\s*(.+)$/i);
+  if (sourceLine) {
+    const hint = inferMetadataFromHint(sourceLine[1]);
+    if (hint.subject || hint.paper || hint.chapterNumber || hint.chapterTitle) {
+      return {
+        subject: hint.subject,
+        paper: hint.paper,
+        chapterNumber: hint.chapterNumber,
+        chapterTitle: hint.chapterTitle,
+        isChapterTransition: false,
+      };
+    }
+  }
+
+  // Concise standalone Subject + Paper line: e.g. "Physics 2nd Paper" / "রসায়ন ২য় পত্র"
+  if (line.length <= 65 && !/[?।[\]()]/.test(line)) {
+    const subjPaperMatch = line.match(
+      /^([A-Za-z\u0980-\u09FF\s]+?)\s+(1st\s*Paper|2nd\s*Paper|Paper\s*[12]|১ম\s*পত্র|২য়\s*পত্র|প্রথম\s*পত্র|দ্বিতীয়\s*পত্র)$/i
+    );
+    if (subjPaperMatch && subjPaperMatch[1].trim().split(/\s+/).length <= 4) {
+      return {
+        subject: cleanMetadataTitle(subjPaperMatch[1]),
+        paper: normalizePaperLabel(subjPaperMatch[2]),
+        isChapterTransition: false,
+      };
+    }
+  }
+
+  return null;
+}
+
+function parseHeaderMetadata(
+  lines: string[],
+  sourceHint?: string
+): {
   subject: string;
   paper: string;
   chapterNumber: string;
   chapterTitle: string;
   declaredTotal: number | null;
 } {
-  let subject = 'General';
-  let paper = '1st Paper';
-  let chapterNumber = '01';
-  let chapterTitle = 'Imported Chapter';
+  const hintMeta = inferMetadataFromHint(sourceHint);
+  let subject = hintMeta.subject ?? 'General';
+  let paper = hintMeta.paper ?? '1st Paper';
+  let chapterNumber = hintMeta.chapterNumber ?? '01';
+  let chapterTitle = hintMeta.chapterTitle ?? 'Imported Chapter';
   let declaredTotal: number | null = null;
 
-  const topLines = lines.slice(0, 15);
+  let explicitSubject = false;
+  let explicitPaper = false;
+  let explicitChapterNum = false;
+  let explicitChapterTitle = false;
+
+  const topLines = lines.slice(0, 20);
   for (const rawLine of topLines) {
     const line = rawLine.trim();
     if (!line) continue;
-
-    // Match: Physics 1st Paper - Chapter 01: ভৌত জগৎ ও পরিমাপ
-    const fullHeaderMatch = line.match(
-      /^([A-Za-z\u0980-\u09FF\s]+?)(?:\s+(1st\s*Paper|2nd\s*Paper|১ম\s*পত্র|২য়\s*পত্র))?\s*[-–—:|]\s*(?:Chapter|অধ্যায়)\s*([0-9০-৯]+)\s*[:\-–—]\s*(.+)$/i
-    );
-    if (fullHeaderMatch) {
-      subject = fullHeaderMatch[1].trim() || subject;
-      if (fullHeaderMatch[2]) {
-        const p = fullHeaderMatch[2].trim();
-        paper = p.includes('2') || p.includes('২') ? '2nd Paper' : '1st Paper';
-      }
-      chapterNumber = formatNumberLabel(fullHeaderMatch[3], 1);
-      chapterTitle = fullHeaderMatch[4].trim();
-      continue;
+    // Stop scanning top header once actual questions or topics begin
+    if (
+      QUESTION_LINE_GUARD.test(line) ||
+      parseTopicHeaderLine(line) !== null
+    ) {
+      break;
     }
 
-    // Match: Chapter 01: Title
-    const chapterOnlyMatch = line.match(
-      /^(?:Chapter|অধ্যায়)\s*([0-9০-৯]+)\s*[:\-–—]\s*(.+)$/i
-    );
-    if (chapterOnlyMatch) {
-      chapterNumber = formatNumberLabel(chapterOnlyMatch[1], 1);
-      chapterTitle = chapterOnlyMatch[2].trim();
-      continue;
-    }
+    const parsedLine = parseSectionHeaderLine(line);
+    if (!parsedLine) continue;
 
-    // Match: Subject: Physics / Paper: 1st Paper
-    const subjectLine = line.match(/^Subject\s*[:\-]\s*(.+)$/i);
-    if (subjectLine) {
-      subject = subjectLine[1].trim();
-      continue;
+    if (parsedLine.declaredTotal !== undefined) {
+      declaredTotal = parsedLine.declaredTotal;
     }
-
-    // Match: CORRECTED TOTAL: 162 ... or Total: 50
-    const totalMatch = line.match(
-      /(?:CORRECTED\s+TOTAL|TOTAL\s+QUESTIONS?)\s*[:\-]\s*([0-9০-৯]+)/i
-    );
-    if (totalMatch) {
-      const n = Number.parseInt(toAsciiDigits(totalMatch[1]), 10);
-      if (Number.isFinite(n)) {
-        declaredTotal = n;
-      }
+    if (parsedLine.subject && (!explicitSubject || parsedLine.isChapterTransition)) {
+      subject = parsedLine.subject;
+      if (parsedLine.isChapterTransition) explicitSubject = true;
+    }
+    if (parsedLine.paper && (!explicitPaper || parsedLine.isChapterTransition)) {
+      paper = parsedLine.paper;
+      if (parsedLine.isChapterTransition) explicitPaper = true;
+    }
+    if (
+      parsedLine.chapterNumber &&
+      (!explicitChapterNum || parsedLine.isChapterTransition)
+    ) {
+      chapterNumber = parsedLine.chapterNumber;
+      if (parsedLine.isChapterTransition) explicitChapterNum = true;
+    }
+    if (
+      parsedLine.chapterTitle &&
+      (!explicitChapterTitle || parsedLine.isChapterTransition)
+    ) {
+      chapterTitle = parsedLine.chapterTitle;
+      if (parsedLine.isChapterTransition) explicitChapterTitle = true;
     }
   }
 
-  // Fallback subject inference from line 1 if still General
+  // Fallback subject/paper inference from the first non-empty non-question line if still General
   if (subject === 'General' && topLines.length > 0) {
     const first = topLines.find((l) => l.trim().length > 0)?.trim() ?? '';
-    const subjHint = first.match(
-      /\b(Physics|Chemistry|Biology|Math|Mathematics|English|Bangla|ICT|পদার্থবিজ্ঞান|রসায়ন|জীববিজ্ঞান)\b/i
-    );
-    if (subjHint) {
-      subject = subjHint[1];
-    }
-    if (/\b2nd\s*paper\b|২য়\s*পত্র/i.test(first)) {
-      paper = '2nd Paper';
+    if (!QUESTION_LINE_GUARD.test(first)) {
+      const lineHint = inferMetadataFromHint(first);
+      if (lineHint.subject) subject = lineHint.subject;
+      if (lineHint.paper && !explicitPaper) paper = lineHint.paper;
+      if (lineHint.chapterNumber && !explicitChapterNum) {
+        chapterNumber = lineHint.chapterNumber;
+      }
+      if (lineHint.chapterTitle && !explicitChapterTitle) {
+        chapterTitle = lineHint.chapterTitle;
+      }
     }
   }
 
@@ -447,6 +744,46 @@ function resolveJsonCorrectKey(rawAnswer: unknown, options: OptionItem[]): strin
   return normalized;
 }
 
+function buildSectionSummaries(
+  questions: DraftQuestion[],
+  fileName?: string
+): ParsedSectionSummary[] {
+  const map = new Map<
+    string,
+    {
+      summary: ParsedSectionSummary;
+      topics: Set<string>;
+    }
+  >();
+
+  for (const q of questions) {
+    const existing = map.get(q.chapterKey);
+    if (existing) {
+      existing.summary.questionCount += 1;
+      existing.topics.add(`${q.topicNumber}::${q.topicTitle}`);
+    } else {
+      map.set(q.chapterKey, {
+        summary: {
+          subject: q.subject,
+          paper: q.paper,
+          chapterNumber: q.chapterNumber,
+          chapterTitle: q.chapterTitle,
+          chapterKey: q.chapterKey,
+          questionCount: 1,
+          topicCount: 1,
+          fileName,
+        },
+        topics: new Set([`${q.topicNumber}::${q.topicTitle}`]),
+      });
+    }
+  }
+
+  return Array.from(map.values()).map(({ summary, topics }) => ({
+    ...summary,
+    topicCount: topics.size,
+  }));
+}
+
 export function parseQuestionsJson(
   jsonText: string,
   overrides?: Partial<{
@@ -454,7 +791,8 @@ export function parseQuestionsJson(
     paper: string;
     chapterNumber: string;
     chapterTitle: string;
-  }>
+  }>,
+  sourceHint?: string
 ): JsonParseResult {
   let parsedData: unknown;
   try {
@@ -492,6 +830,7 @@ export function parseQuestionsJson(
     };
   }
 
+  const hintMeta = inferMetadataFromHint(sourceHint);
   const topicCounts = new Map<string, ParsedTopicSummary>();
   const sourceCounts = new Map<string, number>();
   const questions: DraftQuestion[] = [];
@@ -513,19 +852,24 @@ export function parseQuestionsJson(
 
     const subject =
       overrides?.subject?.trim() ||
-      String(item.subject ?? rootMeta.subject ?? 'General').trim() ||
+      String(item.subject ?? rootMeta.subject ?? hintMeta.subject ?? 'General').trim() ||
       'General';
     const paper =
       overrides?.paper?.trim() ||
-      String(item.paper ?? rootMeta.paper ?? '1st Paper').trim() ||
+      String(item.paper ?? rootMeta.paper ?? hintMeta.paper ?? '1st Paper').trim() ||
       '1st Paper';
     const rawChapterNum =
       overrides?.chapterNumber?.trim() ||
-      String(item.chapterNumber ?? rootMeta.chapterNumber ?? '01');
+      String(item.chapterNumber ?? rootMeta.chapterNumber ?? hintMeta.chapterNumber ?? '01');
     const chapterNumber = formatNumberLabel(rawChapterNum, 1);
     const chapterTitle =
       overrides?.chapterTitle?.trim() ||
-      String(item.chapterTitle ?? rootMeta.chapterTitle ?? 'Imported Chapter').trim() ||
+      String(
+        item.chapterTitle ??
+          rootMeta.chapterTitle ??
+          hintMeta.chapterTitle ??
+          'Imported Chapter'
+      ).trim() ||
       'Imported Chapter';
     const chapterKey = buildChapterKey(subject, paper, chapterNumber, chapterTitle);
 
@@ -608,6 +952,7 @@ export function parseQuestionsJson(
         count,
       })),
       questions,
+      sections: buildSectionSummaries(questions, sourceHint),
     },
   };
 }
@@ -619,11 +964,12 @@ export function parseQuestionsText(
     paper: string;
     chapterNumber: string;
     chapterTitle: string;
-  }>
+  }>,
+  sourceHint?: string
 ): ParsedStructure {
   const trimmed = rawText.trim();
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    const jsonResult = parseQuestionsJson(trimmed, overrides);
+    const jsonResult = parseQuestionsJson(trimmed, overrides, sourceHint);
     if (jsonResult.ok) {
       return jsonResult.structure;
     }
@@ -632,24 +978,33 @@ export function parseQuestionsText(
 
   const normalizedText = rawText.replace(/\r\n/g, '\n');
   const lines = normalizedText.split('\n');
-  const meta = parseHeaderMetadata(lines);
+  const meta = parseHeaderMetadata(lines, sourceHint);
 
-  const subject = overrides?.subject?.trim() || meta.subject;
-  const paper = overrides?.paper?.trim() || meta.paper;
-  const chapterNumber = overrides?.chapterNumber?.trim() || meta.chapterNumber;
-  const chapterTitle = overrides?.chapterTitle?.trim() || meta.chapterTitle;
-  const chapterKey = buildChapterKey(subject, paper, chapterNumber, chapterTitle);
+  let activeSubject = overrides?.subject?.trim() || meta.subject;
+  let activePaper = overrides?.paper?.trim() || meta.paper;
+  let activeChapterNumber =
+    overrides?.chapterNumber?.trim() || meta.chapterNumber;
+  let activeChapterTitle = overrides?.chapterTitle?.trim() || meta.chapterTitle;
+  let activeChapterKey = buildChapterKey(
+    activeSubject,
+    activePaper,
+    activeChapterNumber,
+    activeChapterTitle
+  );
 
-  const topicRegex =
-    /^\s*(?:TOPIC|টপিক)\s*([0-9০-৯]+)?\s*[:\-–—]\s*(.+?)(?:\s*\(([0-9০-৯]+)\))?\s*$/i;
-  const questionStartRegex = /^\s*([0-9০-৯]+)\s*[।.)]\s*(.*)$/;
   const dividerRegex = /^[=\-_]{4,}$/;
 
   let currentTopicNumber = '01';
   let currentTopicTitle = 'General';
+  let topicCounterForSection = 0;
 
   interface RawBlock {
     numberLabel: string;
+    subject: string;
+    paper: string;
+    chapterNumber: string;
+    chapterTitle: string;
+    chapterKey: string;
     topicNumber: string;
     topicTitle: string;
     lines: string[];
@@ -665,17 +1020,18 @@ export function parseQuestionsText(
       continue;
     }
 
-    const topicMatch = line.match(topicRegex);
+    const topicMatch = parseTopicHeaderLine(line);
     if (topicMatch) {
       if (activeBlock) {
         blocks.push(activeBlock);
         activeBlock = null;
       }
-      currentTopicNumber = topicMatch[1]
-        ? formatNumberLabel(topicMatch[1], seenTopics.size + 1)
-        : String(seenTopics.size + 1).padStart(2, '0');
-      currentTopicTitle = topicMatch[2].trim();
-      const topicMapKey = `${currentTopicNumber}::${currentTopicTitle}`;
+      topicCounterForSection += 1;
+      currentTopicNumber = topicMatch.number
+        ? formatNumberLabel(topicMatch.number, topicCounterForSection)
+        : String(topicCounterForSection).padStart(2, '0');
+      currentTopicTitle = topicMatch.title;
+      const topicMapKey = `${activeChapterKey}::${currentTopicNumber}::${currentTopicTitle}`;
       if (!seenTopics.has(topicMapKey)) {
         seenTopics.set(topicMapKey, {
           number: currentTopicNumber,
@@ -686,16 +1042,64 @@ export function parseQuestionsText(
       continue;
     }
 
-    const qStart = line.match(questionStartRegex);
+    // Detect mid-document Subject / Paper / Chapter transitions once questions have begun
+    if (blocks.length > 0 || activeBlock !== null) {
+      const sectionUpdate = parseSectionHeaderLine(line);
+      if (sectionUpdate && (sectionUpdate.isChapterTransition || (sectionUpdate.subject && sectionUpdate.paper))) {
+        if (activeBlock) {
+          blocks.push(activeBlock);
+          activeBlock = null;
+        }
+        if (sectionUpdate.subject && !overrides?.subject?.trim()) {
+          activeSubject = sectionUpdate.subject;
+        }
+        if (sectionUpdate.paper && !overrides?.paper?.trim()) {
+          activePaper = sectionUpdate.paper;
+        }
+        if (sectionUpdate.chapterNumber && !overrides?.chapterNumber?.trim()) {
+          activeChapterNumber = sectionUpdate.chapterNumber;
+        }
+        if (sectionUpdate.chapterTitle && !overrides?.chapterTitle?.trim()) {
+          activeChapterTitle = sectionUpdate.chapterTitle;
+        } else if (
+          sectionUpdate.chapterNumber &&
+          !sectionUpdate.chapterTitle &&
+          !overrides?.chapterTitle?.trim()
+        ) {
+          activeChapterTitle = `Chapter ${activeChapterNumber}`;
+        }
+        activeChapterKey = buildChapterKey(
+          activeSubject,
+          activePaper,
+          activeChapterNumber,
+          activeChapterTitle
+        );
+        currentTopicNumber = '01';
+        currentTopicTitle = 'General';
+        topicCounterForSection = 0;
+        continue;
+      }
+    }
+
+    const qStart = line.match(QUESTION_LINE_GUARD);
     if (qStart) {
       if (activeBlock) {
         blocks.push(activeBlock);
       }
+      const numDigitsMatch = line.match(/^\s*([0-9০-৯]+)/);
       activeBlock = {
-        numberLabel: formatNumberLabel(qStart[1], blocks.length + 1),
+        numberLabel: formatNumberLabel(
+          numDigitsMatch?.[1] ?? String(blocks.length + 1),
+          blocks.length + 1
+        ),
+        subject: activeSubject,
+        paper: activePaper,
+        chapterNumber: activeChapterNumber,
+        chapterTitle: activeChapterTitle,
+        chapterKey: activeChapterKey,
         topicNumber: currentTopicNumber,
         topicTitle: currentTopicTitle,
-        lines: [qStart[2]],
+        lines: [line.slice(qStart[0].length)],
       };
       continue;
     }
@@ -732,7 +1136,7 @@ export function parseQuestionsText(
 
     sourceCounts.set(source, (sourceCounts.get(source) ?? 0) + 1);
 
-    const tKey = `${block.topicNumber}::${block.topicTitle}`;
+    const tKey = `${block.chapterKey}::${block.topicNumber}::${block.topicTitle}`;
     const existingTopic = topicCounts.get(tKey);
     if (existingTopic) {
       existingTopic.count += 1;
@@ -753,11 +1157,11 @@ export function parseQuestionsText(
       answerNote,
       examTag,
       source,
-      subject,
-      paper,
-      chapterNumber,
-      chapterTitle,
-      chapterKey,
+      subject: block.subject,
+      paper: block.paper,
+      chapterNumber: block.chapterNumber,
+      chapterTitle: block.chapterTitle,
+      chapterKey: block.chapterKey,
       topicNumber: block.topicNumber,
       topicTitle: block.topicTitle,
       createdAt: baseTimestamp + index,
@@ -767,7 +1171,20 @@ export function parseQuestionsText(
     };
   });
 
-  const topics: ParsedTopicSummary[] = Array.from(topicCounts.values()).filter(
+  // Aggregate topics by number + title for summary UI
+  const mergedTopics = new Map<string, ParsedTopicSummary>();
+  for (const t of topicCounts.values()) {
+    if (t.count <= 0 && seenTopics.size === 0) continue;
+    const key = `${t.number}::${t.title}`;
+    const prev = mergedTopics.get(key);
+    if (prev) {
+      prev.count += t.count;
+    } else {
+      mergedTopics.set(key, { ...t });
+    }
+  }
+
+  const topics: ParsedTopicSummary[] = Array.from(mergedTopics.values()).filter(
     (t) => t.count > 0 || seenTopics.size > 0
   );
 
@@ -775,15 +1192,168 @@ export function parseQuestionsText(
     ([name, count]) => ({ name, count })
   );
 
+  const sections = buildSectionSummaries(questions, sourceHint);
+  const firstSection = sections[0];
+
   return {
-    subject,
-    paper,
-    chapterNumber,
-    chapterTitle,
+    subject: overrides?.subject?.trim() || firstSection?.subject || meta.subject,
+    paper: overrides?.paper?.trim() || firstSection?.paper || meta.paper,
+    chapterNumber:
+      overrides?.chapterNumber?.trim() ||
+      firstSection?.chapterNumber ||
+      meta.chapterNumber,
+    chapterTitle:
+      overrides?.chapterTitle?.trim() ||
+      firstSection?.chapterTitle ||
+      meta.chapterTitle,
     declaredTotal: meta.declaredTotal,
     topics,
     sources,
     questions,
+    sections,
+  };
+}
+
+export interface MultiFileParseItem {
+  name: string;
+  ok: boolean;
+  error?: string;
+  structure: ParsedStructure;
+}
+
+export interface MultiFileParseResult {
+  structure: ParsedStructure;
+  files: MultiFileParseItem[];
+  errors: string[];
+}
+
+export function parseMultipleFiles(
+  files: Array<{ name: string; content: string }>,
+  overrides?: Partial<{
+    subject: string;
+    paper: string;
+    chapterNumber: string;
+    chapterTitle: string;
+  }>
+): MultiFileParseResult {
+  if (files.length === 0) {
+    return {
+      structure: emptyStructure(overrides),
+      files: [],
+      errors: [],
+    };
+  }
+
+  const fileItems: MultiFileParseItem[] = [];
+  const errors: string[] = [];
+  const allQuestions: DraftQuestion[] = [];
+  const topicMap = new Map<string, ParsedTopicSummary>();
+  const sourceMap = new Map<string, number>();
+
+  files.forEach((file, fileIdx) => {
+    const trimmed = file.content.trim();
+    const looksLikeJson =
+      file.name.toLowerCase().endsWith('.json') ||
+      trimmed.startsWith('{') ||
+      trimmed.startsWith('[');
+
+    let fileStructure: ParsedStructure;
+    let ok = true;
+    let error: string | undefined;
+
+    if (!trimmed) {
+      ok = false;
+      error = `${file.name}: File is empty.`;
+      fileStructure = emptyStructure(overrides);
+    } else if (looksLikeJson) {
+      const jsonRes = parseQuestionsJson(trimmed, overrides, file.name);
+      ok = jsonRes.ok;
+      error = jsonRes.ok ? undefined : `${file.name}: ${jsonRes.error}`;
+      fileStructure = jsonRes.structure;
+    } else {
+      fileStructure = parseQuestionsText(file.content, overrides, file.name);
+      if (fileStructure.questions.length === 0) {
+        ok = false;
+        error = `${file.name}: No MCQ questions detected.`;
+      }
+    }
+
+    if (error) {
+      errors.push(error);
+    }
+
+    const prefixedQuestions = fileStructure.questions.map((q, qIdx) => ({
+      ...q,
+      id: `draft-f${fileIdx}-${qIdx}-${q.numberLabel}`,
+    }));
+
+    fileStructure = {
+      ...fileStructure,
+      questions: prefixedQuestions,
+    };
+
+    fileItems.push({
+      name: file.name,
+      ok,
+      error,
+      structure: fileStructure,
+    });
+
+    allQuestions.push(...prefixedQuestions);
+
+    for (const t of fileStructure.topics) {
+      if (t.count <= 0) continue;
+      const key = `${t.number}::${t.title}`;
+      const existing = topicMap.get(key);
+      if (existing) {
+        existing.count += t.count;
+      } else {
+        topicMap.set(key, { ...t });
+      }
+    }
+
+    for (const s of fileStructure.sources) {
+      sourceMap.set(s.name, (sourceMap.get(s.name) ?? 0) + s.count);
+    }
+  });
+
+  const allSections = buildSectionSummaries(allQuestions);
+  const first = allQuestions[0];
+  const firstFile = fileItems.find((f) => f.ok)?.structure;
+
+  return {
+    structure: {
+      subject:
+        overrides?.subject?.trim() ||
+        first?.subject ||
+        firstFile?.subject ||
+        'General',
+      paper:
+        overrides?.paper?.trim() ||
+        first?.paper ||
+        firstFile?.paper ||
+        '1st Paper',
+      chapterNumber:
+        overrides?.chapterNumber?.trim() ||
+        first?.chapterNumber ||
+        firstFile?.chapterNumber ||
+        '01',
+      chapterTitle:
+        overrides?.chapterTitle?.trim() ||
+        first?.chapterTitle ||
+        firstFile?.chapterTitle ||
+        'Imported Chapter',
+      declaredTotal: null,
+      topics: Array.from(topicMap.values()),
+      sources: Array.from(sourceMap.entries()).map(([name, count]) => ({
+        name,
+        count,
+      })),
+      questions: allQuestions,
+      sections: allSections,
+    },
+    files: fileItems,
+    errors,
   };
 }
 

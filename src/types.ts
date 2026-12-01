@@ -51,6 +51,24 @@ export interface ParsedSourceSummary {
   count: number;
 }
 
+export interface ParsedSectionSummary {
+  subject: string;
+  paper: string;
+  chapterNumber: string;
+  chapterTitle: string;
+  chapterKey: string;
+  questionCount: number;
+  topicCount: number;
+  fileName?: string;
+}
+
+export interface UploadedSourceFile {
+  id: string;
+  name: string;
+  content: string;
+  size: number;
+}
+
 export interface ParsedStructure {
   subject: string;
   paper: string;
@@ -60,6 +78,7 @@ export interface ParsedStructure {
   topics: ParsedTopicSummary[];
   sources: ParsedSourceSummary[];
   questions: DraftQuestion[];
+  sections?: ParsedSectionSummary[];
 }
 
 export interface SubjectEntry {
