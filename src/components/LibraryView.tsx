@@ -1,4 +1,4 @@
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckSquare,
   Download,
@@ -6,6 +6,7 @@ import {
   EyeOff,
   Plus,
   Search,
+  X,
 } from 'lucide-react';
 import type { Question, QuizPreset } from '../types';
 import {
@@ -46,6 +47,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onStartQuizFromFilter,
 }) => {
   const [query, setQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [selectedSubject, setSelectedSubject] = useState<string>(
     initialSubject || 'all'
   );
@@ -362,13 +364,29 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <div className="lg:col-span-5 relative">
               <Search className="w-4 h-4 text-[#8B8696] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
+                ref={searchInputRef}
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Find a question, keyword, or topic..."
                 aria-label="Find a question, keyword, or topic"
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white dark:bg-[#17151E] border border-[#E5E0D8] dark:border-[#2B2738] text-[13.5px] text-[#1E1B24] dark:text-[#F4F2F7] placeholder:text-[#9C96A8] focus:outline-none focus:ring-2 focus:ring-violet-500"
+                className="w-full pl-10 pr-10 py-2.5 rounded-xl bg-white dark:bg-[#17151E] border border-[#E5E0D8] dark:border-[#2B2738] text-[13.5px] text-[#1E1B24] dark:text-[#F4F2F7] placeholder:text-[#9C96A8] focus:outline-none focus:ring-2 focus:ring-violet-500"
               />
+              {query.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    searchInputRef.current?.focus();
+                  }}
+                  aria-label="Clear search query"
+                  title="Clear search"
+                  data-testid="library-search-clear-btn"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-[#8B8696] hover:text-[#1E1B24] dark:hover:text-white hover:bg-[#F5F2EC] dark:hover:bg-[#23202E] transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
             <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-12 gap-2.5">
