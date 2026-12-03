@@ -18,6 +18,7 @@ import {
   getAvailableTopicsForFilter,
 } from '../utils/filters';
 import { formatQuestionsAsText } from '../utils/parser';
+import { prewarmSearchIndexChunk } from '../utils/search';
 import { useIncrementalWindow } from '../utils/useIncrementalWindow';
 import { QuestionCard } from './QuestionCard';
 
@@ -128,7 +129,56 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     ]
   );
 
-  const deferredQuery = useDeferredValue(query);
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+
+  useEffect(() => {
+    if (questions.length <= 250) return;
+    let cancelled = false;
+    let idx = 0;
+    let timeoutHandle = 0;
+    let idleHandle = 0;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    const runSlice = () => {
+      if (cancelled || idx >= questions.length) return;
+      idx = prewarmSearchIndexChunk(questions, idx, 250);
+      if (idx < questions.length) scheduleNext();
+    };
+
+    const scheduleNext = () => {
+      if (cancelled || idx >= questions.length) return;
+      if (typeof win.requestIdleCallback === 'function') {
+        idleHandle = win.requestIdleCallback(runSlice, { timeout: 200 });
+      } else {
+        timeoutHandle = window.setTimeout(runSlice, 32);
+      }
+    };
+
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      if (idleHandle && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleHandle);
+      }
+      if (timeoutHandle) window.clearTimeout(timeoutHandle);
+    };
+  }, [questions]);
+
+  useEffect(() => {
+    if (!query || questions.length <= 250) {
+      setDebouncedQuery(query);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(query);
+    }, 75);
+    return () => window.clearTimeout(timer);
+  }, [query, questions.length]);
+
+  const deferredQuery = useDeferredValue(debouncedQuery);
 
   const filteredQuestions = useMemo(
     () =>

@@ -134,6 +134,11 @@ export default function App() {
     }
   }, [settings.theme]);
 
+  const hydratedLibraryRef = React.useRef<Question[] | null>(null);
+  const hydratedMistakesRef = React.useRef<MistakeEntry[] | null>(null);
+  const hydratedSavedRef = React.useRef<SavedEntry[] | null>(null);
+  const hydratedDraftRef = React.useRef<string | null>(null);
+
   // Hydrate up to 100 MB workspace data from IndexedDB on mount without blocking UI
   useEffect(() => {
     let active = true;
@@ -155,6 +160,7 @@ export default function App() {
 
       const idbDraft = idbValues[STORAGE_KEYS.draft];
       if (typeof idbDraft === 'string') {
+        hydratedDraftRef.current = idbDraft;
         setRawText(idbDraft);
       } else {
         const localDraft = window.localStorage.getItem(STORAGE_KEYS.draft);
@@ -163,6 +169,7 @@ export default function App() {
 
       const idbLibrary = decodeValue<Question[]>(idbValues[STORAGE_KEYS.library]);
       if (Array.isArray(idbLibrary)) {
+        hydratedLibraryRef.current = idbLibrary;
         setLibrary(idbLibrary);
       } else {
         const localLib = readStorage<Question[]>(STORAGE_KEYS.library, []);
@@ -197,6 +204,7 @@ export default function App() {
         idbValues[STORAGE_KEYS.mistakes]
       );
       if (Array.isArray(idbMistakes)) {
+        hydratedMistakesRef.current = idbMistakes;
         setMistakes(idbMistakes);
       } else {
         const localMis = readStorage<MistakeEntry[]>(STORAGE_KEYS.mistakes, []);
@@ -207,6 +215,7 @@ export default function App() {
 
       const idbSaved = decodeValue<SavedEntry[]>(idbValues[STORAGE_KEYS.saved]);
       if (Array.isArray(idbSaved)) {
+        hydratedSavedRef.current = idbSaved;
         setSaved(idbSaved);
       } else {
         const localSav = readStorage<SavedEntry[]>(STORAGE_KEYS.saved, []);
@@ -241,6 +250,11 @@ export default function App() {
   // Debounced persistence to 100 MB IndexedDB + lightweight localStorage mirror
   useEffect(() => {
     if (!storageReady) return;
+    if (hydratedDraftRef.current === rawText) {
+      hydratedDraftRef.current = null;
+      return;
+    }
+    hydratedDraftRef.current = null;
     const t = window.setTimeout(() => {
       void persistWorkspaceRaw(STORAGE_KEYS.draft, rawText);
     }, 350);
@@ -249,6 +263,11 @@ export default function App() {
 
   useEffect(() => {
     if (!storageReady) return;
+    if (hydratedLibraryRef.current === library) {
+      hydratedLibraryRef.current = null;
+      return;
+    }
+    hydratedLibraryRef.current = null;
     const t = window.setTimeout(() => {
       void persistWorkspaceValue(STORAGE_KEYS.library, library);
     }, 120);
@@ -272,6 +291,11 @@ export default function App() {
 
   useEffect(() => {
     if (!storageReady) return;
+    if (hydratedMistakesRef.current === mistakes) {
+      hydratedMistakesRef.current = null;
+      return;
+    }
+    hydratedMistakesRef.current = null;
     const t = window.setTimeout(() => {
       void persistWorkspaceValue(STORAGE_KEYS.mistakes, mistakes);
     }, 120);
@@ -280,6 +304,11 @@ export default function App() {
 
   useEffect(() => {
     if (!storageReady) return;
+    if (hydratedSavedRef.current === saved) {
+      hydratedSavedRef.current = null;
+      return;
+    }
+    hydratedSavedRef.current = null;
     const t = window.setTimeout(() => {
       void persistWorkspaceValue(STORAGE_KEYS.saved, saved);
     }, 120);

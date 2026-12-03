@@ -72,11 +72,27 @@ function fastLocaleCompare(a: string, b: string): number {
   return FAST_COLLATOR.compare(a, b);
 }
 
+const BENGALI_DIGITS_CHECK = /[০-৯]/;
+const parsedNumberCache = new Map<string, number>();
+
+function parseSortableNumber(raw: string): number {
+  const cached = parsedNumberCache.get(raw);
+  if (cached !== undefined) return cached;
+
+  const ascii = BENGALI_DIGITS_CHECK.test(raw) ? toAsciiDigits(raw) : raw;
+  const num = Number.parseInt(ascii.replace(/[^\d]/g, ''), 10);
+  const resolved = Number.isFinite(num) ? num : Number.NaN;
+  if (parsedNumberCache.size > 4000) parsedNumberCache.clear();
+  parsedNumberCache.set(raw, resolved);
+  return resolved;
+}
+
 export function compareNumericStrings(a: string, b: string): number {
-  const numA = Number.parseInt(toAsciiDigits(a).replace(/[^\d]/g, ''), 10);
-  const numB = Number.parseInt(toAsciiDigits(b).replace(/[^\d]/g, ''), 10);
-  const validA = Number.isFinite(numA);
-  const validB = Number.isFinite(numB);
+  if (a === b) return 0;
+  const numA = parseSortableNumber(a);
+  const numB = parseSortableNumber(b);
+  const validA = !Number.isNaN(numA);
+  const validB = !Number.isNaN(numB);
   if (validA && validB && numA !== numB) {
     return numA - numB;
   }
@@ -117,6 +133,31 @@ export function compareQuestionsOrder(a: Question, b: Question): number {
   const topicTitleCmp = fastLocaleCompare(a.topicTitle, b.topicTitle);
   if (topicTitleCmp !== 0) return topicTitleCmp;
   return compareNumericStrings(a.numberLabel, b.numberLabel);
+}
+
+const libraryOrderRankCache = new WeakMap<Question[], WeakMap<Question, number>>();
+
+export function getQuestionTieBreaker(
+  questions: Question[]
+): (a: Question, b: Question) => number {
+  if (questions.length <= 64) return compareQuestionsOrder;
+
+  let rankMap = libraryOrderRankCache.get(questions);
+  if (!rankMap) {
+    const sorted = [...questions].sort(compareQuestionsOrder);
+    rankMap = new WeakMap<Question, number>();
+    for (let i = 0; i < sorted.length; i++) {
+      rankMap.set(sorted[i], i);
+    }
+    libraryOrderRankCache.set(questions, rankMap);
+  }
+
+  return (a: Question, b: Question) => {
+    const ra = rankMap!.get(a);
+    const rb = rankMap!.get(b);
+    if (ra !== undefined && rb !== undefined) return ra - rb;
+    return compareQuestionsOrder(a, b);
+  };
 }
 
 export interface ChapterOption {
@@ -285,10 +326,19 @@ export function filterLibraryQuestions(
   });
 
   if (filters.query.trim().length > 0) {
-    return rankQuestionsByQuery(scoped, filters.query, compareQuestionsOrder);
+    const existingRankMap = libraryOrderRankCache.get(questions);
+    const searchTieBreaker = existingRankMap
+      ? (a: Question, b: Question) => {
+          const ra = existingRankMap.get(a);
+          const rb = existingRankMap.get(b);
+          if (ra !== undefined && rb !== undefined) return ra - rb;
+          return compareQuestionsOrder(a, b);
+        }
+      : compareQuestionsOrder;
+    return rankQuestionsByQuery(scoped, filters.query, searchTieBreaker);
   }
 
-  return scoped.sort(compareQuestionsOrder);
+  return scoped.sort(getQuestionTieBreaker(questions));
 }
 
 export function buildQuizQuestions(

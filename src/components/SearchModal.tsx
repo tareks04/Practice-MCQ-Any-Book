@@ -1,7 +1,7 @@
-import React, { useDeferredValue, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Search, X } from 'lucide-react';
 import type { Question } from '../types';
-import { compareQuestionsOrder } from '../utils/filters';
+import { getQuestionTieBreaker } from '../utils/filters';
 import { rankQuestionsByQuery } from '../utils/search';
 
 interface SearchModalProps {
@@ -16,13 +16,28 @@ export const SearchModal: React.FC<SearchModalProps> = ({
   onSelectResult,
 }) => {
   const [term, setTerm] = useState('');
-  const deferredTerm = useDeferredValue(term);
+  const [debouncedTerm, setDebouncedTerm] = useState('');
+
+  useEffect(() => {
+    if (!term || questions.length <= 250) {
+      setDebouncedTerm(term);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedTerm(term);
+    }, 75);
+    return () => window.clearTimeout(timer);
+  }, [term, questions.length]);
+
+  const deferredTerm = useDeferredValue(debouncedTerm);
   const trimmedTerm = deferredTerm.trim();
 
   const matches = useMemo(() => {
     if (!trimmedTerm) return questions.slice(0, 8);
-    return rankQuestionsByQuery(questions, trimmedTerm, compareQuestionsOrder).slice(
-      0,
+    return rankQuestionsByQuery(
+      questions,
+      trimmedTerm,
+      getQuestionTieBreaker(questions),
       20
     );
   }, [questions, trimmedTerm]);
