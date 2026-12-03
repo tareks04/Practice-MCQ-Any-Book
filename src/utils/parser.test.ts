@@ -564,5 +564,127 @@ Topic 1: লোহিত রক্তকণিকা
   assert.equal(qMath.topicTitle, 'Complex Numbers');
 });
 
+test('ranks most-matched questions first for non-contiguous, reordered, answer-based, and fuzzy queries', () => {
+  const sample = parseQuestionsText(SAMPLE_PHYSICS_TEXT).questions;
 
+  // 1. Non-contiguous multi-word query ("দৈর্ঘ্যের ছোট একক" skips "সর্বাপেক্ষা")
+  const nonContiguous = filterLibraryQuestions(sample, {
+    query: 'দৈর্ঘ্যের ছোট একক',
+    subject: 'all',
+    paper: 'all',
+    chapterKey: 'all',
+    topicTitle: 'all',
+    source: 'all',
+  });
+  assert.ok(nonContiguous.length >= 1);
+  assert.equal(nonContiguous[0].numberLabel, '32');
 
+  // 2. Partial match with extra unmatched keyword ("পরীক্ষা প্রমাণিত অনুকল্প কেলভিন")
+  // Q08 matches 3 words ("পরীক্ষা", "প্রমাণিত", "অনুকল্প"), ranking above single-word matches (e.g. Q06/Q07/Q21)
+  const partialRanked = filterLibraryQuestions(sample, {
+    query: 'পরীক্ষা প্রমাণিত অনুকল্প কেলভিন',
+    subject: 'all',
+    paper: 'all',
+    chapterKey: 'all',
+    topicTitle: 'all',
+    source: 'all',
+  });
+  assert.ok(partialRanked.length >= 2);
+  assert.equal(partialRanked[0].numberLabel, '08');
+
+  // 3. Bangla spelling variation & hyphenless answer match ("প্রমানিত অনুকল্প", "অ্যাটোমিটার")
+  const banglaFolded = filterLibraryQuestions(sample, {
+    query: 'প্রমানিত অনুকল্প',
+    subject: 'all',
+    paper: 'all',
+    chapterKey: 'all',
+    topicTitle: 'all',
+    source: 'all',
+  });
+  assert.ok(banglaFolded.length >= 1);
+  assert.equal(banglaFolded[0].numberLabel, '08');
+
+  const compactAnswer = filterLibraryQuestions(sample, {
+    query: 'অ্যাটোমিটার',
+    subject: 'all',
+    paper: 'all',
+    chapterKey: 'all',
+    topicTitle: 'all',
+    source: 'all',
+  });
+  assert.ok(compactAnswer.length >= 1);
+  assert.equal(compactAnswer[0].numberLabel, '32');
+
+  // 4. English typo & reordered terms on bilingual/English MCQs
+  const englishSample: Question[] = [
+    {
+      id: 'en-1',
+      numberLabel: '01',
+      text: 'Which instrument measures electric current?',
+      options: [
+        { key: 'a', text: 'Ammeter' },
+        { key: 'b', text: 'Voltmeter' },
+      ],
+      correctKey: 'a',
+      source: 'MAT&DAT',
+      subject: 'Physics',
+      paper: '2nd Paper',
+      chapterNumber: '03',
+      chapterTitle: 'Current Electricity',
+      chapterKey: buildChapterKey('Physics', '2nd Paper', '03', 'Current Electricity'),
+      topicNumber: '01',
+      topicTitle: 'Electrical Measurement',
+      createdAt: 1,
+    },
+    {
+      id: 'en-2',
+      numberLabel: '02',
+      text: 'SI unit of resistance is?',
+      options: [
+        { key: 'a', text: 'Ohm' },
+        { key: 'b', text: 'Watt' },
+      ],
+      correctKey: 'a',
+      source: 'MAT&DAT',
+      subject: 'Physics',
+      paper: '2nd Paper',
+      chapterNumber: '03',
+      chapterTitle: 'Current Electricity',
+      chapterKey: buildChapterKey('Physics', '2nd Paper', '03', 'Current Electricity'),
+      topicNumber: '02',
+      topicTitle: 'Resistance',
+      createdAt: 2,
+    },
+    {
+      id: 'en-3',
+      numberLabel: '03',
+      text: 'Focal length of a plane mirror is?',
+      options: [
+        { key: 'a', text: 'Infinity' },
+        { key: 'b', text: 'Zero' },
+      ],
+      correctKey: 'a',
+      source: 'EXTRA',
+      subject: 'Physics',
+      paper: '2nd Paper',
+      chapterNumber: '06',
+      chapterTitle: 'Geometrical Optics',
+      chapterKey: buildChapterKey('Physics', '2nd Paper', '06', 'Geometrical Optics'),
+      topicNumber: '01',
+      topicTitle: 'Mirrors',
+      createdAt: 3,
+    },
+  ];
+
+  const typoMatched = filterLibraryQuestions(englishSample, {
+    query: 'electrc curent ametter',
+    subject: 'all',
+    paper: 'all',
+    chapterKey: 'all',
+    topicTitle: 'all',
+    source: 'all',
+  });
+  assert.equal(typoMatched.length, 2);
+  assert.equal(typoMatched[0].id, 'en-1');
+  assert.equal(typoMatched[1].id, 'en-2');
+});

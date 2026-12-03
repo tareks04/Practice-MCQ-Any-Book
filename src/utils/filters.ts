@@ -1,5 +1,6 @@
 import type { Question, QuizMode, WorkspaceSettings } from '../types';
 import { toAsciiDigits } from './parser';
+import { rankQuestionsByQuery } from './search';
 
 export const EXAM_NEGATIVE_MARK = 0.25;
 
@@ -272,35 +273,22 @@ export function filterLibraryQuestions(
     source: string;
   }
 ): Question[] {
-  const normalizedQuery = filters.query.trim().toLowerCase();
+  const scoped = questions.filter((q) => {
+    if (filters.subject !== 'all' && q.subject !== filters.subject) return false;
+    if (filters.paper !== 'all' && q.paper !== filters.paper) return false;
+    if (filters.chapterKey !== 'all' && q.chapterKey !== filters.chapterKey)
+      return false;
+    if (filters.topicTitle !== 'all' && q.topicTitle !== filters.topicTitle)
+      return false;
+    if (filters.source !== 'all' && q.source !== filters.source) return false;
+    return true;
+  });
 
-  return questions
-    .filter((q) => {
-      if (filters.subject !== 'all' && q.subject !== filters.subject) return false;
-      if (filters.paper !== 'all' && q.paper !== filters.paper) return false;
-      if (filters.chapterKey !== 'all' && q.chapterKey !== filters.chapterKey)
-        return false;
-      if (filters.topicTitle !== 'all' && q.topicTitle !== filters.topicTitle)
-        return false;
-      if (filters.source !== 'all' && q.source !== filters.source) return false;
+  if (filters.query.trim().length > 0) {
+    return rankQuestionsByQuery(scoped, filters.query, compareQuestionsOrder);
+  }
 
-      if (normalizedQuery) {
-        const haystacks = [
-          q.text,
-          q.topicTitle,
-          q.chapterTitle,
-          q.subject,
-          q.source,
-          q.examTag ?? '',
-          ...q.options.map((o) => o.text),
-        ];
-        if (!haystacks.some((h) => h.toLowerCase().includes(normalizedQuery))) {
-          return false;
-        }
-      }
-      return true;
-    })
-    .sort(compareQuestionsOrder);
+  return scoped.sort(compareQuestionsOrder);
 }
 
 export function buildQuizQuestions(

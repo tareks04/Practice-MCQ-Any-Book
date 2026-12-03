@@ -517,6 +517,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <span>
               {filteredQuestions.length}{' '}
               {filteredQuestions.length === 1 ? 'question' : 'questions'} in view
+              {deferredQuery.trim().length > 0 && filteredQuestions.length > 0
+                ? ' · Most matched first'
+                : ''}
             </span>
             <span>Answers hidden by default · Click Show answer to reveal</span>
           </div>
